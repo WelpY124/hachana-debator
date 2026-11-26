@@ -1,0 +1,622 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import type { MatchMeta, Param, Stage, StageOwner, Team, WinnerRule } from '@/lib/types';
+import { bracketSize, defaultRoundName, matchLabel } from '@/lib/bracket';
+import { TEAM_COLORS } from '@/lib/defaults';
+import { playBuzzer, unlockAudio } from '@/lib/client';
+import { newId } from '@/lib/util';
+import { t } from '@/lib/strings';
+import { useAdmin } from './AdminApp';
+import JudgesList, { JudgeLinkBox } from './JudgesList';
+
+type Section = keyof typeof t.settings.tabs;
+const SECTIONS: Section[] = ['event', 'teams', 'bracket', 'topics', 'stages', 'scoring', 'judges', 'data'];
+
+export default function SettingsPanel() {
+  const [section, setSection] = useState<Section>('event');
+  return (
+    <div className="settings-layout">
+      <nav className="settings-nav">
+        {SECTIONS.map((s) => (
+          <button key={s} className={section === s ? 'active' : ''} onClick={() => setSection(s)}>
+            {t.settings.tabs[s]}
+          </button>
+        ))}
+      </nav>
+      <div className="card" key={section}>
+        <h3>{t.settings.tabs[section]}</h3>
+        {section === 'event' && <EventSection />}
+        {section === 'teams' && <TeamsSection />}
+        {section === 'bracket' && <BracketSection />}
+        {section === 'topics' && <TopicsSection />}
+        {section === 'stages' && <StagesSection />}
+        {section === 'scoring' && <ScoringSection />}
+        {section === 'judges' && <JudgesSection />}
+        {section === 'data' && <DataSection />}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Draft helper
+/** Local editable copy of server data; adopts server changes while there are no unsaved edits. */
+function useDraft<T>(source: T) {
+  const key = JSON.stringify(source);
+  const [draft, setDraft] = useState<T>(source);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const baseRef = useRef(key);
+  useEffect(() => {
+    const clean = JSON.stringify(draftRef.current) === baseRef.current;
+    baseRef.current = key;
+    if (clean) setDraft(JSON.parse(key) as T);
+  }, [key]);
+  const dirty = JSON.stringify(draft) !== baseRef.current;
+  const reset = () => setDraft(JSON.parse(baseRef.current) as T);
+  return { draft, setDraft, dirty, reset };
+}
+
+function SaveBar({ dirty, onSave, onReset, busy }: { dirty: boolean; onSave: () => void; onReset: () => void; busy?: boolean }) {
+  return (
+    <div className="save-bar">
+      <button className="primary" disabled={!dirty || busy} onClick={onSave}>
+        {t.common.save}
+      </button>
+      {dirty && (
+        <>
+          <button onClick={onReset}>{t.common.discard}</button>
+          <span className="pill warn">{t.common.unsaved}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+function move<T>(arr: T[], i: number, d: number): T[] {
+  const j = i + d;
+  if (j < 0 || j >= arr.length) return arr;
+  const a = arr.slice();
+  [a[i], a[j]] = [a[j], a[i]];
+  return a;
+}
+
+function RowButtons({ i, len, onMove, onRemove }: { i: number; len: number; onMove: (d: number) => void; onRemove: () => void }) {
+  return (
+    <>
+      <button className="small icon" title={t.common.up} disabled={i === 0} onClick={() => onMove(-1)}>
+        ▲
+      </button>
+      <button className="small icon" title={t.common.down} disabled={i === len - 1} onClick={() => onMove(1)}>
+        ▼
+      </button>
+      <button className="small icon danger" title={t.common.remove} onClick={onRemove}>
+        ✕
+      </button>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Event & branding
+function EventSection() {
+  const { snap, act, notify } = useAdmin();
+  const s = snap.state.settings;
+  const { draft, setDraft, dirty, reset } = useDraft({
+    eventName: s.eventName,
+    subtitle: s.subtitle,
+    logoUrl: s.logoUrl,
+    accentColor: s.accentColor,
+    forLabel: s.forLabel,
+    againstLabel: s.againstLabel,
+  });
+  const set = (patch: Partial<typeof draft>) => setDraft({ ...draft, ...patch });
+
+  const onFile = (file: File) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const max = 512;
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+      let data = c.toDataURL('image/webp', 0.85);
+      if (!data.startsWith('data:image/webp')) data = c.toDataURL('image/png');
+      URL.revokeObjectURL(url);
+      if (data.length > 600_000) return notify('התמונה גדולה מדי', true);
+      set({ logoUrl: data });
+    };
+    img.onerror = () => notify('לא ניתן לקרוא את הקובץ', true);
+    img.src = url;
+  };
+
+  return (
+    <>
+      <div className="form-grid">
+        <label className="field">
+          {t.settings.eventName}
+          <input value={draft.eventName} onChange={(e) => set({ eventName: e.target.value })} />
+        </label>
+        <label className="field">
+          {t.settings.subtitle}
+          <input value={draft.subtitle} onChange={(e) => set({ subtitle: e.target.value })} />
+        </label>
+        <label className="field">
+          {t.settings.accentColor}
+          <input type="color" value={draft.accentColor} onChange={(e) => set({ accentColor: e.target.value })} />
+        </label>
+        <label className="field">
+          {t.settings.forLabel}
+          <input value={draft.forLabel} onChange={(e) => set({ forLabel: e.target.value })} />
+        </label>
+        <label className="field">
+          {t.settings.againstLabel}
+          <input value={draft.againstLabel} onChange={(e) => set({ againstLabel: e.target.value })} />
+        </label>
+      </div>
+      <h4 style={{ marginTop: '1.2rem' }}>{t.settings.logo}</h4>
+      <div className="row" style={{ alignItems: 'flex-start' }}>
+        {draft.logoUrl && <img src={draft.logoUrl} alt="" style={{ maxHeight: 90, maxWidth: 200, borderRadius: 8, background: '#fff1' }} />}
+        <div className="col">
+          <label className="btn small">
+            {t.settings.logoUpload}
+            <input type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+          </label>
+          <input
+            type="url"
+            placeholder={t.settings.logoUrl}
+            value={draft.logoUrl.startsWith('data:') ? '' : draft.logoUrl}
+            onChange={(e) => set({ logoUrl: e.target.value })}
+            style={{ direction: 'ltr', minWidth: 260 }}
+          />
+          {draft.logoUrl && (
+            <button className="small danger" onClick={() => set({ logoUrl: '' })}>
+              {t.settings.logoRemove}
+            </button>
+          )}
+        </div>
+      </div>
+      <SaveBar dirty={dirty} onReset={reset} onSave={() => act({ type: 'updateSettings', patch: draft })} />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Teams
+function TeamsSection() {
+  const { snap, act } = useAdmin();
+  const { draft, setDraft, dirty, reset } = useDraft<Team[]>(snap.state.teams);
+  const hasResults = Object.keys(snap.state.results).length > 0;
+  const update = (i: number, patch: Partial<Team>) => setDraft(draft.map((x, k) => (k === i ? { ...x, ...patch } : x)));
+  const add = () => {
+    const used = new Set(draft.map((x) => x.color));
+    const color = TEAM_COLORS.find((c) => !used.has(c)) ?? '#888888';
+    setDraft([...draft, { id: newId('t'), name: `קבוצה ${draft.length + 1}`, color }]);
+  };
+  const sizeChanges = bracketSize(draft.length) !== bracketSize(snap.state.teams.length);
+  return (
+    <>
+      {(hasResults || sizeChanges) && <div className="banner small">{t.settings.teamsWarning}</div>}
+      {draft.map((team, i) => (
+        <div key={team.id} className="list-row">
+          <span className="num muted">{i + 1}</span>
+          <input type="color" value={team.color} onChange={(e) => update(i, { color: e.target.value })} title={t.settings.teamColor} />
+          <input className="grow" value={team.name} onChange={(e) => update(i, { name: e.target.value })} placeholder={t.settings.teamName} />
+          <RowButtons
+            i={i}
+            len={draft.length}
+            onMove={(d) => setDraft(move(draft, i, d))}
+            onRemove={() => setDraft(draft.filter((_, k) => k !== i))}
+          />
+        </div>
+      ))}
+      <div className="row" style={{ marginTop: '.6rem' }}>
+        <button onClick={add}>{t.settings.addTeam}</button>
+        <span className="muted small">
+          {draft.length} · {t.admin.bracket}: {bracketSize(Math.max(2, draft.length))}
+        </span>
+      </div>
+      <SaveBar dirty={dirty} onReset={reset} onSave={() => act({ type: 'setTeams', teams: draft })} />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Bracket & seeding
+function BracketSection() {
+  const { snap, bracket, act } = useAdmin();
+  const { state } = snap;
+  const hasResults = Object.keys(state.results).length > 0;
+  const seed = useDraft<(string | null)[]>(state.seeding);
+  const opts = useDraft({
+    thirdPlace: state.settings.thirdPlace,
+    thirdPlaceName: state.settings.thirdPlaceName,
+    showTopicsOnBracket: state.settings.showTopicsOnBracket,
+    roundNames: Array.from({ length: bracket.roundCount }, (_, r) => state.settings.roundNames[r] ?? ''),
+  });
+  const [animate, setAnimate] = useState(true);
+
+  const counts = new Map<string, number>();
+  seed.draft.forEach((id) => id && counts.set(id, (counts.get(id) ?? 0) + 1));
+  const dup = [...counts.values()].some((n) => n > 1);
+  const setSlot = (i: number, v: string) => {
+    const next = seed.draft.slice();
+    next[i] = v || null;
+    seed.setDraft(next);
+  };
+  const confirmIfResults = () => !hasResults || confirm(t.settings.seedingWarning);
+
+  return (
+    <>
+      <h4>{t.settings.seeding}</h4>
+      <div className="form-grid">
+        {Array.from({ length: seed.draft.length / 2 }, (_, m) => (
+          <div key={m} className="card" style={{ padding: '.6rem' }}>
+            <div className="small muted" style={{ marginBottom: '.3rem' }}>
+              {t.settings.match} {m + 1}
+            </div>
+            {[0, 1].map((k) => {
+              const i = 2 * m + k;
+              return (
+                <select key={k} value={seed.draft[i] ?? ''} onChange={(e) => setSlot(i, e.target.value)} style={{ width: '100%', marginBottom: '.3rem' }}>
+                  <option value="">— {t.common.bye} —</option>
+                  {state.teams.map((tm) => (
+                    <option key={tm.id} value={tm.id}>
+                      {tm.name}
+                      {(counts.get(tm.id) ?? 0) > 1 ? ' ⚠' : ''}
+                    </option>
+                  ))}
+                </select>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      {dup && <div className="banner bad small">{t.settings.duplicateTeam}</div>}
+      <div className="row" style={{ marginTop: '.6rem' }}>
+        <button className="primary" disabled={!seed.dirty || dup} onClick={() => confirmIfResults() && act({ type: 'setSeeding', seeding: seed.draft })}>
+          {t.common.save}
+        </button>
+        {seed.dirty && <button onClick={seed.reset}>{t.common.discard}</button>}
+        <span className="spacer" />
+        <label className="check small">
+          <input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} />
+          {t.settings.animateDraw}
+        </label>
+        <button onClick={() => confirmIfResults() && act({ type: 'randomDraw', animate })}>{t.settings.randomDraw}</button>
+      </div>
+
+      <h4 style={{ marginTop: '1.5rem' }}>{t.settings.tabs.bracket}</h4>
+      <div className="col">
+        <label className="check">
+          <input type="checkbox" checked={opts.draft.thirdPlace} onChange={(e) => opts.setDraft({ ...opts.draft, thirdPlace: e.target.checked })} />
+          {t.settings.thirdPlace}
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={opts.draft.showTopicsOnBracket}
+            onChange={(e) => opts.setDraft({ ...opts.draft, showTopicsOnBracket: e.target.checked })}
+          />
+          {t.settings.showTopics}
+        </label>
+      </div>
+      <div className="form-grid" style={{ marginTop: '.8rem' }}>
+        <label className="field">
+          {t.settings.thirdPlaceName}
+          <input value={opts.draft.thirdPlaceName} onChange={(e) => opts.setDraft({ ...opts.draft, thirdPlaceName: e.target.value })} />
+        </label>
+        {opts.draft.roundNames.map((n, r) => (
+          <label key={r} className="field">
+            {t.settings.roundNames} – {r + 1}
+            <input
+              value={n}
+              placeholder={defaultRoundName(r, bracket.roundCount)}
+              onChange={(e) => opts.setDraft({ ...opts.draft, roundNames: opts.draft.roundNames.map((x, k) => (k === r ? e.target.value : x)) })}
+            />
+          </label>
+        ))}
+      </div>
+      <SaveBar dirty={opts.dirty} onReset={opts.reset} onSave={() => act({ type: 'updateSettings', patch: opts.draft })} />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Topics
+function TopicsSection() {
+  const { snap, bracket, act } = useAdmin();
+  const { state } = snap;
+  const pool = useDraft(state.topicPool.join('\n'));
+  const metaSource: Record<string, MatchMeta> = Object.fromEntries(
+    bracket.order.map((m) => [m.id, { topic: state.matchMeta[m.id]?.topic ?? '', forTeamId: state.matchMeta[m.id]?.forTeamId ?? null }]),
+  );
+  const meta = useDraft(metaSource);
+  const setMeta = (id: string, patch: Partial<MatchMeta>) => meta.setDraft({ ...meta.draft, [id]: { ...meta.draft[id], ...patch } });
+
+  return (
+    <>
+      <label className="field">
+        {t.settings.topicPool}
+        <textarea rows={7} value={pool.draft} onChange={(e) => pool.setDraft(e.target.value)} />
+      </label>
+      <SaveBar dirty={pool.dirty} onReset={pool.reset} onSave={() => act({ type: 'setTopicPool', topics: pool.draft.split('\n') })} />
+
+      <h4 style={{ marginTop: '1.5rem' }}>{t.settings.topicPerMatch}</h4>
+      {bracket.order
+        .filter((m) => m.status !== 'empty')
+        .map((m) => {
+          const a = state.teams.find((x) => x.id === m.teamA);
+          const b = state.teams.find((x) => x.id === m.teamB);
+          const d = meta.draft[m.id] ?? { topic: '', forTeamId: null };
+          return (
+            <div key={m.id} className="list-row">
+              <div style={{ minWidth: 170 }}>
+                <div style={{ fontWeight: 600 }}>{matchLabel(state, bracket, m)}</div>
+                <div className="small muted">
+                  {a?.name ?? t.common.tbd} {t.common.vs} {b?.name ?? (m.status === 'bye' ? t.common.bye : t.common.tbd)}
+                </div>
+              </div>
+              <input className="grow" value={d.topic} placeholder={t.admin.topicPlaceholder} onChange={(e) => setMeta(m.id, { topic: e.target.value })} />
+              {a && b && (
+                <label className="row small muted nowrap">
+                  {t.settings.forSide}
+                  <select value={d.forTeamId ?? ''} onChange={(e) => setMeta(m.id, { forTeamId: e.target.value || null })}>
+                    <option value="">{a.name}</option>
+                    <option value={b.id}>{b.name}</option>
+                  </select>
+                </label>
+              )}
+            </div>
+          );
+        })}
+      <SaveBar dirty={meta.dirty} onReset={meta.reset} onSave={() => act({ type: 'setAllMeta', meta: meta.draft })} />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Stages & timer
+const OWNERS: StageOwner[] = ['for', 'against', 'both', 'none'];
+
+function StagesSection() {
+  const { snap, act } = useAdmin();
+  const s = snap.state.settings;
+  const { draft, setDraft, dirty, reset } = useDraft({
+    stages: s.stages,
+    warningSec: s.warningSec,
+    buzzerScreen: s.buzzerScreen,
+    buzzerAdmin: s.buzzerAdmin,
+    autoStartNextStage: s.autoStartNextStage,
+  });
+  const setStage = (i: number, patch: Partial<Stage>) => setDraft({ ...draft, stages: draft.stages.map((x, k) => (k === i ? { ...x, ...patch } : x)) });
+  const ownerName = (o: StageOwner) => (o === 'for' ? s.forLabel : o === 'against' ? s.againstLabel : o === 'both' ? t.owner.both : t.owner.none);
+  const total = draft.stages.reduce((n, x) => n + x.durationSec, 0);
+
+  return (
+    <>
+      {draft.stages.map((st, i) => (
+        <div key={st.id} className="list-row">
+          <span className="num muted">{i + 1}</span>
+          <input className="grow" value={st.name} onChange={(e) => setStage(i, { name: e.target.value })} placeholder={t.settings.stageName} />
+          <label className="row small muted nowrap" title={t.settings.duration} dir="ltr">
+            <input
+              type="number"
+              min={0}
+              style={{ width: '4.5em' }}
+              value={Math.floor(st.durationSec / 60)}
+              onChange={(e) => setStage(i, { durationSec: Math.max(0, Number(e.target.value) || 0) * 60 + (st.durationSec % 60) })}
+            />
+            :
+            <input
+              type="number"
+              min={0}
+              max={59}
+              style={{ width: '4.5em' }}
+              value={st.durationSec % 60}
+              onChange={(e) => setStage(i, { durationSec: Math.floor(st.durationSec / 60) * 60 + Math.min(59, Math.max(0, Number(e.target.value) || 0)) })}
+            />
+          </label>
+          <select value={st.owner} onChange={(e) => setStage(i, { owner: e.target.value as StageOwner })} title={t.settings.owner}>
+            {OWNERS.map((o) => (
+              <option key={o} value={o}>
+                {ownerName(o)}
+              </option>
+            ))}
+          </select>
+          <RowButtons
+            i={i}
+            len={draft.stages.length}
+            onMove={(d) => setDraft({ ...draft, stages: move(draft.stages, i, d) })}
+            onRemove={() => setDraft({ ...draft, stages: draft.stages.filter((_, k) => k !== i) })}
+          />
+        </div>
+      ))}
+      <div className="row" style={{ marginTop: '.6rem' }}>
+        <button onClick={() => setDraft({ ...draft, stages: [...draft.stages, { id: newId('s'), name: 'שלב חדש', durationSec: 120, owner: 'none' }] })}>
+          {t.settings.addStage}
+        </button>
+        <span className="muted small num">
+          Σ {Math.floor(total / 60)}:{String(total % 60).padStart(2, '0')}
+        </span>
+      </div>
+
+      <h4 style={{ marginTop: '1.5rem' }}>{t.admin.timer}</h4>
+      <div className="col">
+        <label className="row">
+          {t.settings.warningSec}
+          <input type="number" min={0} style={{ width: '5em' }} value={draft.warningSec} onChange={(e) => setDraft({ ...draft, warningSec: Number(e.target.value) || 0 })} />
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={draft.buzzerScreen} onChange={(e) => setDraft({ ...draft, buzzerScreen: e.target.checked })} />
+          {t.settings.buzzerScreen}
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={draft.buzzerAdmin} onChange={(e) => setDraft({ ...draft, buzzerAdmin: e.target.checked })} />
+          {t.settings.buzzerAdmin}
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={draft.autoStartNextStage} onChange={(e) => setDraft({ ...draft, autoStartNextStage: e.target.checked })} />
+          {t.settings.autoStart}
+        </label>
+        <div>
+          <button
+            className="small"
+            onClick={() => {
+              unlockAudio();
+              playBuzzer();
+            }}
+          >
+            {t.settings.testBuzzer}
+          </button>
+        </div>
+      </div>
+      <SaveBar dirty={dirty} onReset={reset} onSave={() => act({ type: 'updateSettings', patch: draft })} />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Scoring
+function ScoringSection() {
+  const { snap, act } = useAdmin();
+  const s = snap.state.settings;
+  const { draft, setDraft, dirty, reset } = useDraft({
+    parameters: s.parameters,
+    scoreMin: s.scoreMin,
+    scoreMax: s.scoreMax,
+    winnerRule: s.winnerRule,
+  });
+  const setParam = (i: number, patch: Partial<Param>) =>
+    setDraft({ ...draft, parameters: draft.parameters.map((x, k) => (k === i ? { ...x, ...patch } : x)) });
+  const liveScoring = snap.state.live.scoringOpen;
+  return (
+    <>
+      {liveScoring && <div className="banner small">{t.settings.scoringWarning}</div>}
+      <h4>{t.settings.parameters}</h4>
+      {draft.parameters.map((p, i) => (
+        <div key={p.id} className="list-row">
+          <span className="num muted">{i + 1}</span>
+          <input className="grow" value={p.name} onChange={(e) => setParam(i, { name: e.target.value })} placeholder={t.settings.paramName} />
+          <RowButtons
+            i={i}
+            len={draft.parameters.length}
+            onMove={(d) => setDraft({ ...draft, parameters: move(draft.parameters, i, d) })}
+            onRemove={() => setDraft({ ...draft, parameters: draft.parameters.filter((_, k) => k !== i) })}
+          />
+        </div>
+      ))}
+      <button style={{ marginTop: '.6rem' }} onClick={() => setDraft({ ...draft, parameters: [...draft.parameters, { id: newId('p'), name: 'פרמטר חדש' }] })}>
+        {t.settings.addParam}
+      </button>
+
+      <div className="form-grid" style={{ marginTop: '1.2rem' }}>
+        <label className="field">
+          {t.settings.scoreMin}
+          <input type="number" value={draft.scoreMin} onChange={(e) => setDraft({ ...draft, scoreMin: Number(e.target.value) })} />
+        </label>
+        <label className="field">
+          {t.settings.scoreMax}
+          <input type="number" value={draft.scoreMax} onChange={(e) => setDraft({ ...draft, scoreMax: Number(e.target.value) })} />
+        </label>
+      </div>
+
+      <h4 style={{ marginTop: '1.2rem' }}>{t.settings.winnerRule}</h4>
+      <div className="col">
+        {(['total', 'average', 'majority'] as WinnerRule[]).map((r) => (
+          <label key={r} className="check">
+            <input type="radio" name="rule" checked={draft.winnerRule === r} onChange={() => setDraft({ ...draft, winnerRule: r })} />
+            {t.settings.rules[r]}
+          </label>
+        ))}
+      </div>
+      <SaveBar dirty={dirty} onReset={reset} onSave={() => act({ type: 'updateSettings', patch: draft })} />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Judges
+function JudgesSection() {
+  const { act } = useAdmin();
+  return (
+    <>
+      <JudgeLinkBox />
+      <div className="row" style={{ margin: '.8rem 0 1.2rem' }}>
+        <button className="danger" onClick={() => confirm(t.settings.confirmRegenerate) && act({ type: 'regenerateJudgeToken' })}>
+          {t.settings.regenerateLink}
+        </button>
+      </div>
+      <JudgesList />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Data
+function DataSection() {
+  const { snap, act, apply, notify } = useAdmin();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [mode, setMode] = useState<'full' | 'settings'>('full');
+
+  const onImport = async (file: File) => {
+    try {
+      const data = JSON.parse(await file.text());
+      if (!confirm(t.settings.confirmImport)) return;
+      const res = await fetch('/api/admin/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, data }),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error);
+      apply(j);
+      notify(t.common.saved);
+    } catch (e) {
+      notify(t.admin.errorPrefix + String((e as Error).message), true);
+    } finally {
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  return (
+    <div className="col" style={{ gap: '1rem' }}>
+      <div className="row">
+        <a className="btn" href="/api/admin/export">
+          {t.settings.exportJson}
+        </a>
+        <a className="btn" href="/api/admin/export?format=csv">
+          {t.settings.exportCsv}
+        </a>
+      </div>
+      <div className="row">
+        <button
+          onClick={() => {
+            setMode('full');
+            setTimeout(() => fileRef.current?.click());
+          }}
+        >
+          {t.settings.importFull}
+        </button>
+        <button
+          onClick={() => {
+            setMode('settings');
+            setTimeout(() => fileRef.current?.click());
+          }}
+        >
+          {t.settings.importSettings}
+        </button>
+        <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && onImport(e.target.files[0])} />
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>
+        {t.settings.importNote}
+      </p>
+      <hr style={{ borderColor: 'var(--line)', width: '100%' }} />
+      <div className="row">
+        <button className="danger" onClick={() => confirm(t.settings.confirmReset) && act({ type: 'resetResults' })}>
+          {t.settings.resetResults}
+        </button>
+        <button className="danger" onClick={() => confirm(t.settings.confirmNewEvent) && act({ type: 'newEvent' })}>
+          {t.settings.newEvent}
+        </button>
+      </div>
+      <p className="small muted">
+        {t.settings.storage}: {snap.storeKind === 'redis' ? t.settings.storageRedis : t.settings.storageFile}
+      </p>
+    </div>
+  );
+}
