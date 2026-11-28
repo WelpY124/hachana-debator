@@ -1,0 +1,87 @@
+# CLAUDE.md
+
+Guidance for Claude (and humans) working on this repo. Read `README.md` first for what the app does and how it's deployed.
+
+## What this is
+A live operations site for a single-elimination debate tournament. It has three views:
+- `/admin`: control panel and settings, behind a password.
+- `/judge/<secret token>`: phone scoring for judges.
+- `/screen`: the audience projector, 16:9.
+
+Stack: Next.js 15 (App Router) + React 19 + TypeScript, deployed on Vercel. Storage is Upstash Redis, falling back to a local JSON file. There is no UI framework or CSS library; all styling is in `src/app/globals.css`.
+
+## Commands
+```bash
+npm install
+npm run dev          # dev server (file store in .data/, admin password "admin" unless ADMIN_PASSWORD set)
+npm test             # vitest unit tests (tests/*.test.ts) – bracket, scoring, timer, actions
+npm run typecheck    # tsc --noEmit
+npm run build        # production build (also type-checks)
+npm run local        # build + serve on 0.0.0.0:3000 (event-day offline backup)
+```
+Before committing, always run `npm run typecheck && npm test && npm run build`.
+
+## Architecture (the important parts)
+- **One state document.** `EventState` (`src/lib/types.ts`) holds settings, teams, seeding, topics, match metadata, results and live state. Judges and ballots are stored **separately** (a Redis hash per match), so judge writes never race with admin writes.
+- **The bracket is derived, never stored.** `buildBracket(state)` in `src/lib/bracket.ts` computes every match from `seeding` and `results`. Match ids are `r{round}m{index}`, plus `third` for the third-place match.
+  - Byes, empty matches and rollbacks (`dependents()`) all fall out of this derivation.
+  - Never persist participants per match.
+- **All admin mutations go through `applyAction()`** in `src/lib/actions.ts`, a pure reducer over a cloned state.
+  - Side effects on the judge and ballot stores are returned as `effects` and executed by `src/app/api/admin/route.ts`.
+  - To add an admin feature: add a variant to the `AdminAction` union, a `case` in `applyAction`, a test in `tests/logic.test.ts`, then call `act({...})` from the UI.
+- **The server is authoritative for results.** For `confirmWinner`, the route recomputes totals from the stored ballots with `summarize()`. Don't trust client totals.
+- **No WebSockets.** Vercel serverless can't hold them, and the user explicitly accepted "near real-time". Sync works by polling:
+  - A global `rev` counter is incremented on every write.
+  - Clients poll with `?rev=N` and get `{unchanged:true}`, which costs one Redis read, unless something changed.
+  - Polling and clock sync live in `usePoll` / `serverNow` in `src/lib/client.ts`.
+  - The admin polls the full snapshot every second. Judges send a full (non-rev) poll every 15s as a heartbeat, which updates `lastSeen` without bumping `rev`.
+- **The timer is not ticked by the server.** `live.timer = {running, startedAt, remainingMs}`; each client computes remaining time from the server clock (`timerRemaining` in `src/lib/timer.ts`). The buzzer is client-side: `useBuzzer` detects the moment the timer crosses zero.
+- **One-shot animations** (coin flip, topic draw, random draw) are signalled through `live.flash`, and the bracket advance through `live.bracketAnim`. Both carry timestamps, and clients play them only within a short window. Actions that change scene or phase clear `flash` so overlays don't linger.
+- **Judge link secrecy.** `state.judgeToken` must never reach the public or judge payloads; `toPublic()` in `src/lib/snapshot.ts` strips it. Every judge API call validates the token. `regenerateJudgeToken` and `newEvent` rotate it.
+- **Settings migrations.** `migrateState()` in `src/lib/store.ts` spreads `defaultSettings()` under the stored settings. A new setting therefore only needs a field in `Settings` plus a default in `src/lib/defaults.ts`, and old saved or imported events keep working.
+
+## UI conventions
+- **The UI is Hebrew and right-to-left** (`<html dir="rtl" lang="he">`).
+  - **All user-facing text goes in `src/lib/strings.ts`** (the `t` object). Don't hard-code strings in components; this keeps the door open for an English version.
+  - In RTL, flex/grid order runs right to left. The bracket's first round is on the right; `BracketView` flips its x-coordinates using `t.dir`.
+  - Use `dir="ltr"` for things like clocks or URLs.
+- **Screen scaling uses container query units (`cqh`/`cqw`).** They resolve against the nearest **ancestor** with `container-type`, not the element itself.
+  - `.screen`, `.screen-bracket` and `.admin-bracket` are the containers.
+  - A bracket placed anywhere else needs a sized container parent, or it will render at viewport scale (huge).
+- **Admin settings sections** use the `useDraft()` + `SaveBar` pattern (`SettingsPanel.tsx`). The section keeps a local draft that only adopts server changes while it has no unsaved edits. Reuse it for new sections.
+- Components read admin data via `useAdmin()` → `{snap, bracket, act, notify, judgeUrl}`.
+
+## Product decisions already made with the user (don't silently change)
+- **Scoring:**
+  - One panel of judges scores every debate. Judges type their name and get no PIN; the secret per-event link is the protection.
+  - Judges can edit and re-send until the admin closes scoring. Drafts are kept in localStorage.
+  - The parameter list and the score range are editable. Parameters have no weights.
+- **Winner:**
+  - The winner rule is configurable: `total` (default), `average` or `majority`.
+  - Ties are decided by the admin, who can always override the computed winner.
+- **Audience screen:**
+  - Shows **only the winner**, never the scores.
+  - Uses admin-switched scenes: holding, bracket, debate, winner.
+- **Timer and stages:**
+  - **One shared stage format** for all debates, editable.
+  - The timer **stops at 0:00 with a buzzer and warning colours**. There's no overtime count-up and no chess-clock mode.
+  - Admin timer controls: pause/resume, ±15s/±1min, restart stage, jump to stage.
+- **Bracket:** any team count, with byes; an optional third-place match; seeding set by the admin, with a random-draw button.
+- **Admin:** single admin, password via the `ADMIN_PASSWORD` env var.
+- **Everything on the projector must also be visible on the admin control panel**, which has a live iframe preview. The projector may be replaced by a slideshow.
+
+## Verifying UI changes
+Playwright and Chromium are pre-installed in the cloud environment (`require('playwright')`).
+1. Build, then start the server with an isolated data dir:
+   ```bash
+   ADMIN_PASSWORD=test123 DATA_DIR=/tmp/somedir npx next start -p 3100
+   ```
+2. Drive `/admin` (log in, or POST actions to `/api/admin` with the cookie), open several judge contexts at 390×844, and open `/screen` at 1600×900. Take screenshots.
+3. Stop the server with `pkill -f next-server`. `next start` runs as a process named `next-server`, so `pkill -f "next start"` won't match it.
+
+## Known gaps / ideas not yet built
+- No audience voting.
+- No per-parameter weights.
+- No multi-room (parallel debates).
+- No English dictionary yet.
+- The Redis store has not been exercised against a live Upstash instance in CI; only the file store is tested end to end.
