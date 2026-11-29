@@ -46,6 +46,15 @@ Before committing, always run `npm run typecheck && npm test && npm run build`.
   - `toPublic()` blanks hidden topics, and removes them from `topicPool`, so they never reach the projector or the judges' payloads.
   - `revealTopic` marks the topic revealed and fires a `reveal` flash, which plays the question-mark → topic animation on the projector.
   - Drawing a topic from the pool also counts as revealing it. `newEvent` re-hides secret topics.
+- **Sides decided in advance.** `MatchMeta.forSlot` ('A' | 'B') says which bracket slot argues FOR before the teams are known; 'A' is the winner of `srcA`, or the loser for the third-place match.
+  - `sidesOf()` priority: a `forTeamId` that matches a current participant (set by swap or coin flip) → `forSlot` → team A.
+  - Settings → Topics labels unknown slots with `slotName()` ("מנצחת רבע גמר · דיון 1").
+- **Time's-up sound.** `settings.sound` selects one of the synthesized presets in `src/lib/sounds.ts` (`bell` is the default, then `beeps`, `gong`, `horn`, `chime`), or `custom` for an uploaded file. Volume comes from `settings.soundVolume`.
+  - **Presets:** they run through a limiter. `TRIM` evens out loudness between presets and `OUTPUT_GAIN` keeps peaks under full scale. Re-measure with an OfflineAudioContext render if you change them.
+  - **The user's taste:** the original square buzzer was too harsh and the soft chime too mild.
+  - **Uploads:** files go to `POST /api/admin/sound` (600KB limit, fits Upstash's 1MB request limit) and are stored apart from the event state, under Redis `:sound:<hash>` or `sound-<id>.json` in `DATA_DIR`. They're served by `GET /api/sound/<id>`, which is immutable and cached; the client decodes and caches them.
+  - **Export:** an event export doesn't include uploaded sound files, only their id.
+  - **Testing on the projector:** the `testSound` action fires a `sound` flash that only the projector plays (`SoundTest` in `ScreenApp`).
 - **Planned debate order.** `settings.matchOrder` is a list of match ids.
   - `plannedOrder()` / `nextPlayableMatch(bracket, matchOrder)` sort by it; a match is skipped until both its teams are known.
   - The admin can still pick any ready debate during the event.

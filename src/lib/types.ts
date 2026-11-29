@@ -23,6 +23,9 @@ export interface Team {
 
 export type WinnerRule = 'total' | 'average' | 'majority';
 
+export const SOUND_PRESETS = ['bell', 'beeps', 'gong', 'horn', 'chime'] as const;
+export type SoundPreset = (typeof SOUND_PRESETS)[number] | 'custom';
+
 export interface Settings {
   eventName: string;
   subtitle: string;
@@ -49,12 +52,23 @@ export interface Settings {
   autoStartNextStage: boolean;
   /** Planned play order (match ids). Unlisted matches follow in natural order. */
   matchOrder: string[];
+  /** Time's-up sound: a built-in preset or an uploaded file. */
+  sound: SoundPreset;
+  /** 0–1 */
+  soundVolume: number;
+  customSound: { id: string; name: string } | null;
 }
 
 export interface MatchMeta {
   topic: string;
-  /** Which of the two teams argues FOR the topic. null = first team (A). */
+  /** Which of the two teams argues FOR the topic (set by swap / coin flip once teams are known). */
   forTeamId: string | null;
+  /**
+   * Planned in advance, before the teams are known: which bracket slot argues FOR.
+   * 'A' = winner of the first source debate (or the first seeded team), 'B' = the second.
+   * Used when `forTeamId` doesn't match a current participant.
+   */
+  forSlot?: 'A' | 'B';
   /** Secret topics are hidden from the projector and judges until revealed. */
   secret?: boolean;
   revealed?: boolean;
@@ -80,7 +94,7 @@ export interface TimerState {
 
 export interface Flash {
   id: string;
-  type: 'coin' | 'topic' | 'draw' | 'reveal';
+  type: 'coin' | 'topic' | 'draw' | 'reveal' | 'sound';
   at: number;
   matchId?: string;
   teamId?: string;

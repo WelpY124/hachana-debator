@@ -2,6 +2,8 @@
 // Client-side helpers: server clock sync, polling, ticking, audio.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Settings } from './types';
+import { renderPreset, type SoundSpec } from './sounds';
 
 // ---------------------------------------------------------------- Server clock
 let clockOffset = 0;
@@ -139,35 +141,67 @@ export function unlockAudio(): boolean {
 
 export const audioReady = () => !!ctx && ctx.state === 'running';
 
-export function playBuzzer() {
-  if (!unlockAudio() || !ctx) return;
-  const c = ctx;
-  const t = c.currentTime;
-  const gain = c.createGain();
-  gain.connect(c.destination);
-  gain.gain.setValueAtTime(0.0001, t);
-  [0, 0.45].forEach((offset) => {
-    gain.gain.exponentialRampToValueAtTime(0.35, t + offset + 0.02);
-    gain.gain.setValueAtTime(0.35, t + offset + 0.32);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + offset + 0.38);
-    for (const f of [220, 277]) {
-      const o = c.createOscillator();
-      o.type = 'square';
-      o.frequency.value = f;
-      o.connect(gain);
-      o.start(t + offset);
-      o.stop(t + offset + 0.4);
-    }
-  });
+// ---------------------------------------------------------------- Time's-up sound
+const customBuffers = new Map<string, Promise<AudioBuffer | null>>();
+
+function loadCustom(id: string): Promise<AudioBuffer | null> {
+  let p = customBuffers.get(id);
+  if (!p) {
+    p = (async () => {
+      try {
+        if (!ctx) ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+        const res = await fetch(`/api/sound/${id}`);
+        if (!res.ok) return null;
+        return await ctx.decodeAudioData(await res.arrayBuffer());
+      } catch {
+        return null;
+      }
+    })();
+    customBuffers.set(id, p);
+  }
+  return p;
 }
 
-/** Plays the buzzer once when the running timer crosses zero. */
-export function useBuzzer(key: string, remainingMs: number, running: boolean, enabled: boolean) {
+export function soundSpec(settings: Settings): SoundSpec {
+  return { sound: settings.sound, volume: settings.soundVolume, customId: settings.customSound?.id ?? null };
+}
+
+/** Plays the configured time's-up sound (falls back to the bell if a custom file can't be played). */
+export async function playTimeUp(spec: SoundSpec) {
+  if (!unlockAudio() || !ctx) return;
+  const c = ctx;
+  if (spec.sound === 'custom' && spec.customId) {
+    const buf = await loadCustom(spec.customId);
+    if (buf) {
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      const g = c.createGain();
+      g.gain.value = Math.max(0, Math.min(1, spec.volume)) * 1.4;
+      src.connect(g);
+      g.connect(c.destination);
+      src.start();
+      return;
+    }
+  }
+  renderPreset(c, spec.sound === 'custom' ? 'bell' : spec.sound, spec.volume, c.currentTime + 0.02);
+}
+
+/** Decode an uploaded sound ahead of time so it plays instantly at 0:00. */
+export function useSoundPreload(spec: SoundSpec) {
+  useEffect(() => {
+    if (spec.sound === 'custom' && spec.customId) void loadCustom(spec.customId);
+  }, [spec.sound, spec.customId]);
+}
+
+/** Plays the time's-up sound once when the running timer crosses zero. */
+export function useBuzzer(key: string, remainingMs: number, running: boolean, enabled: boolean, spec: SoundSpec) {
   const prev = useRef<{ key: string; rem: number } | null>(null);
+  useSoundPreload(spec);
   useEffect(() => {
     const p = prev.current;
-    if (enabled && running && p && p.key === key && p.rem > 0 && remainingMs <= 0) playBuzzer();
+    if (enabled && running && p && p.key === key && p.rem > 0 && remainingMs <= 0) void playTimeUp(spec);
     prev.current = { key, rem: remainingMs };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, remainingMs, running, enabled]);
 }
 

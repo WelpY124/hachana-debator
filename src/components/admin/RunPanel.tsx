@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { EventState, Scene } from '@/lib/types';
 import { isTopicHidden, matchLabel, nextPlayableMatch, plannedOrder, sidesOf, type MatchView } from '@/lib/bracket';
 import { ballotTeamTotal, formatScore, summarize } from '@/lib/scoring';
-import { useBuzzer, useNow } from '@/lib/client';
+import { soundSpec, useBuzzer, useNow } from '@/lib/client';
 import { formatClock } from '@/lib/util';
 import { t } from '@/lib/strings';
 import BracketView from '../BracketView';
@@ -244,7 +244,7 @@ function LiveStep({ match }: { match: MatchView }) {
   const { settings, live } = state;
   const now = useNow(200);
   const ti = timerInfo(live, settings, now);
-  useBuzzer(ti.key, ti.remaining, ti.running, settings.buzzerAdmin);
+  useBuzzer(ti.key, ti.remaining, ti.running, settings.buzzerAdmin, soundSpec(settings));
   const [forId, againstId] = sidesOf(state, match);
   const forTeam = teamOf(state, forId);
   const againstTeam = teamOf(state, againstId);

@@ -285,5 +285,27 @@ export function sidesOf(
 ): [string | null, string | null] {
   const meta = state.matchMeta[m.id];
   if (meta?.forTeamId && meta.forTeamId === m.teamB) return [m.teamB, m.teamA];
+  if (meta?.forTeamId && meta.forTeamId === m.teamA) return [m.teamA, m.teamB];
+  if (meta?.forSlot === 'B') return [m.teamB, m.teamA];
   return [m.teamA, m.teamB];
+}
+
+/**
+ * Name for one side of a match, even before the team is known:
+ * the team name, or "Winner of <debate>" / "Loser of <debate>" (third place), or "Bye".
+ */
+export function slotName(
+  state: StateLike & { matchMeta: EventState['matchMeta'] },
+  bracket: Bracket,
+  m: MatchView,
+  slot: 'A' | 'B',
+  names: { winnerOf: (label: string) => string; loserOf: (label: string) => string; bye: string },
+): string {
+  const teamId = slot === 'A' ? m.teamA : m.teamB;
+  const team = state.teams.find((x) => x.id === teamId);
+  if (team) return team.name;
+  const src = slot === 'A' ? m.srcA : m.srcB;
+  if (!src) return names.bye;
+  const label = matchLabel(state, bracket, bracket.byId[src]);
+  return m.kind === 'third' ? names.loserOf(label) : names.winnerOf(label);
 }

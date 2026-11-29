@@ -28,6 +28,16 @@ export interface Store {
   popHistory(): Promise<HistoryEntry | null>;
   peekHistory(): Promise<UndoInfo | null>;
   clearHistory(): Promise<void>;
+  /** Uploaded audio files, stored apart from the event state (they can be a few hundred KB). */
+  putSound(id: string, sound: StoredSound): Promise<void>;
+  getSound(id: string): Promise<StoredSound | null>;
+}
+
+export interface StoredSound {
+  name: string;
+  mime: string;
+  /** base64 */
+  data: string;
 }
 
 export const HISTORY_LIMIT = 25;
@@ -61,6 +71,7 @@ function redisStore(redis: Redis, prefix: string): Store {
     scores: (m: string) => `${prefix}:scores:${m}`,
     hist: `${prefix}:history`,
     histLabels: `${prefix}:historyLabels`,
+    sound: (id: string) => `${prefix}:sound:${id}`,
   };
   const bump = () => redis.incr(k.rev);
 
@@ -163,6 +174,12 @@ function redisStore(redis: Redis, prefix: string): Store {
     },
     async clearHistory() {
       await redis.del(k.hist, k.histLabels);
+    },
+    async putSound(id, sound) {
+      await redis.set(k.sound(id), sound);
+    },
+    async getSound(id) {
+      return (await redis.get<StoredSound>(k.sound(id))) ?? null;
     },
   };
   return store;
@@ -296,6 +313,17 @@ function fileStore(): Store {
     },
     async clearHistory() {
       write((d) => (d.history = []), false);
+    },
+    async putSound(id, sound) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `sound-${id}.json`), JSON.stringify(sound));
+    },
+    async getSound(id) {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(dir, `sound-${id}.json`), 'utf8')) as StoredSound;
+      } catch {
+        return null;
+      }
     },
   };
 }
