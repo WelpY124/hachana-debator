@@ -154,3 +154,31 @@ describe('debate flow', () => {
     expect(actionLabel({ type: 'stageNext' }, s)).toBeTruthy();
   });
 });
+
+describe('planned order and secret topics', () => {
+  it('nextPlayableMatch follows the planned order, skipping matches that are not ready', async () => {
+    const { nextPlayableMatch, plannedOrder } = await import('@/lib/bracket');
+    const s = stateWith(8);
+    s.settings.matchOrder = ['r1m0', 'r0m2', 'r0m0'];
+    const b = buildBracket(s);
+    // r1m0 is waiting for results, so r0m2 comes first
+    expect(nextPlayableMatch(b, s.settings.matchOrder)?.id).toBe('r0m2');
+    expect(plannedOrder(b, s.settings.matchOrder).map((m) => m.id).slice(0, 4)).toEqual(['r1m0', 'r0m2', 'r0m0', 'r0m1']);
+  });
+
+  it('secret topics are hidden from the public snapshot until revealed', async () => {
+    const { toPublic } = await import('@/lib/snapshot');
+    let s = defaultState();
+    s.topicPool = ['A', 'Secret final topic'];
+    s = applyAction(s, { type: 'setMatchMeta', matchId: 'r2m0', meta: { topic: 'Secret final topic' } }, 0).state;
+    s = applyAction(s, { type: 'setTopicSecret', matchId: 'r2m0', secret: true }, 0).state;
+    let pub = toPublic(s);
+    expect(pub.matchMeta['r2m0'].topic).toBe('');
+    expect(pub.topicPool).toEqual(['A']);
+    expect(JSON.stringify(pub)).not.toContain('Secret final topic');
+    s = applyAction(s, { type: 'revealTopic', matchId: 'r2m0' }, 1).state;
+    pub = toPublic(s);
+    expect(pub.matchMeta['r2m0'].topic).toBe('Secret final topic');
+    expect(s.live.flash?.type).toBe('reveal');
+  });
+});

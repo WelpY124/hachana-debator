@@ -42,6 +42,13 @@ Before committing, always run `npm run typecheck && npm test && npm run build`.
   - `{type:'undo'}` is handled in `src/app/api/admin/route.ts`: it pops and restores. It never replays `flash` or `bracketAnim`, and it keeps the current logo.
   - `NO_HISTORY` (timer start/pause/±) is skipped. `CLEARS_HISTORY` (resetResults, newEvent) and import wipe the history.
   - Undo restores `EventState` only. Judges and ballots are separate, so destructive ballot/judge operations are confirmed in the UI instead.
+- **Secret topics.** `MatchMeta.secret` / `revealed`.
+  - `toPublic()` blanks hidden topics, and removes them from `topicPool`, so they never reach the projector or the judges' payloads.
+  - `revealTopic` marks the topic revealed and fires a `reveal` flash, which plays the question-mark → topic animation on the projector.
+  - Drawing a topic from the pool also counts as revealing it. `newEvent` re-hides secret topics.
+- **Planned debate order.** `settings.matchOrder` is a list of match ids.
+  - `plannedOrder()` / `nextPlayableMatch(bracket, matchOrder)` sort by it; a match is skipped until both its teams are known.
+  - The admin can still pick any ready debate during the event.
 - **Settings migrations.** `migrateState()` in `src/lib/store.ts` spreads `defaultSettings()` under the stored settings. A new setting therefore only needs a field in `Settings` plus a default in `src/lib/defaults.ts`, and old saved or imported events keep working.
 
 ## UI conventions
@@ -72,6 +79,12 @@ Before committing, always run `npm run typecheck && npm test && npm run build`.
   - **All user-facing text goes in `src/lib/strings.ts`** (the `t` object). Don't hard-code strings in components; this keeps the door open for an English version.
   - In RTL, flex/grid order runs right to left. The bracket's first round is on the right; `BracketView` flips its x-coordinates using `t.dir`.
   - Use `dir="ltr"` for things like clocks or URLs.
+- **Long text on the projector** (topics, stage names) uses `<FitText>` from `shared.tsx`. It shrinks the font, from `max` down to `min` em, until the text fits a box with a CSS `max-height`. Use it for any new free-text field on the screen instead of letting text clip.
+- **Admin on phones (≤700px):**
+  - The header is no longer pinned to the top, and Undo becomes a floating button (`.undo-fab`).
+  - Each step's main button spans the full width, and time-adjust buttons are a 4-column grid.
+  - Settings tabs scroll sideways.
+  - Check new admin UI at 390px wide.
 - **Screen scaling uses container query units (`cqh`/`cqw`).** They resolve against the nearest **ancestor** with `container-type`, not the element itself.
   - `.screen`, `.screen-bracket` and `.admin-bracket` are the containers.
   - A bracket placed anywhere else needs a sized container parent, or it will render at viewport scale (huge).

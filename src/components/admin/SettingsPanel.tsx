@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { MatchMeta, Param, Stage, StageOwner, Team, WinnerRule } from '@/lib/types';
-import { bracketSize, defaultRoundName, matchLabel } from '@/lib/bracket';
+import { bracketSize, defaultRoundName, matchLabel, plannedOrder } from '@/lib/bracket';
 import { TEAM_COLORS } from '@/lib/defaults';
 import { playBuzzer, unlockAudio } from '@/lib/client';
 import { newId } from '@/lib/util';
@@ -11,7 +11,7 @@ import { useAdmin } from './AdminApp';
 import JudgesList, { JudgeLinkBox } from './JudgesList';
 
 type Section = keyof typeof t.settings.tabs;
-const SECTIONS: Section[] = ['event', 'teams', 'bracket', 'topics', 'stages', 'scoring', 'judges', 'data'];
+const SECTIONS: Section[] = ['event', 'teams', 'bracket', 'order', 'topics', 'stages', 'scoring', 'judges', 'data'];
 
 export default function SettingsPanel() {
   const [section, setSection] = useState<Section>('event');
@@ -30,6 +30,7 @@ export default function SettingsPanel() {
         {section === 'teams' && <TeamsSection />}
         {section === 'bracket' && <BracketSection />}
         {section === 'topics' && <TopicsSection />}
+        {section === 'order' && <OrderSection />}
         {section === 'stages' && <StagesSection />}
         {section === 'scoring' && <ScoringSection />}
         {section === 'judges' && <JudgesSection />}
@@ -325,7 +326,10 @@ function TopicsSection() {
   const { state } = snap;
   const pool = useDraft(state.topicPool.join('\n'));
   const metaSource: Record<string, MatchMeta> = Object.fromEntries(
-    bracket.order.map((m) => [m.id, { topic: state.matchMeta[m.id]?.topic ?? '', forTeamId: state.matchMeta[m.id]?.forTeamId ?? null }]),
+    bracket.order.map((m) => [
+      m.id,
+      { topic: state.matchMeta[m.id]?.topic ?? '', forTeamId: state.matchMeta[m.id]?.forTeamId ?? null, secret: !!state.matchMeta[m.id]?.secret },
+    ]),
   );
   const meta = useDraft(metaSource);
   const setMeta = (id: string, patch: Partial<MatchMeta>) => meta.setDraft({ ...meta.draft, [id]: { ...meta.draft[id], ...patch } });
@@ -354,7 +358,18 @@ function TopicsSection() {
                   {a?.name ?? t.common.tbd} {t.common.vs} {b?.name ?? (m.status === 'bye' ? t.common.bye : t.common.tbd)}
                 </div>
               </div>
-              <input className="grow" value={d.topic} placeholder={t.admin.topicPlaceholder} onChange={(e) => setMeta(m.id, { topic: e.target.value })} />
+              <textarea
+                className="grow"
+                rows={1}
+                value={d.topic}
+                placeholder={t.admin.topicPlaceholder}
+                onChange={(e) => setMeta(m.id, { topic: e.target.value })}
+                style={{ minWidth: 200, width: 'auto' }}
+              />
+              <label className="check small">
+                <input type="checkbox" checked={!!d.secret} onChange={(e) => setMeta(m.id, { secret: e.target.checked })} />
+                {t.settings.secret}
+              </label>
               {a && b && (
                 <label className="row small muted nowrap">
                   {t.settings.forSide}
@@ -368,6 +383,55 @@ function TopicsSection() {
           );
         })}
       <SaveBar dirty={meta.dirty} onReset={meta.reset} onSave={() => act({ type: 'setAllMeta', meta: meta.draft })} />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Debate order
+function OrderSection() {
+  const { snap, bracket, act } = useAdmin();
+  const { state } = snap;
+  const ids = plannedOrder(bracket, state.settings.matchOrder)
+    .filter((m) => m.status !== 'empty' && m.status !== 'bye')
+    .map((m) => m.id);
+  const { draft, setDraft, dirty, reset } = useDraft(ids);
+  const team = (id: string | null) => state.teams.find((x) => x.id === id);
+  return (
+    <>
+      <p className="hint">{t.settings.orderIntro}</p>
+      <div>
+        {draft.map((id, i) => {
+          const m = bracket.byId[id];
+          if (!m) return null;
+          return (
+            <div key={id} className="list-row">
+              <span className="num muted" style={{ minWidth: '1.5em' }}>
+                {i + 1}
+              </span>
+              <div className="grow">
+                <div style={{ fontWeight: 600 }}>{matchLabel(state, bracket, m)}</div>
+                <div className="small muted">
+                  {team(m.teamA)?.name ?? t.common.tbd} {t.common.vs} {team(m.teamB)?.name ?? t.common.tbd}
+                </div>
+              </div>
+              {m.status === 'decided' && <span className="pill ok">{t.settings.orderPlayed}</span>}
+              {m.status === 'waiting' && <span className="pill">{t.settings.orderWaiting}</span>}
+              <button className="small icon" title={t.common.up} disabled={i === 0} onClick={() => setDraft(move(draft, i, -1))}>
+                ▲
+              </button>
+              <button className="small icon" title={t.common.down} disabled={i === draft.length - 1} onClick={() => setDraft(move(draft, i, 1))}>
+                ▼
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div>
+        <button className="small ghost" onClick={() => setDraft(bracket.order.filter((m) => draft.includes(m.id)).map((m) => m.id))}>
+          {t.settings.orderReset}
+        </button>
+      </div>
+      <SaveBar dirty={dirty} onReset={reset} onSave={() => act({ type: 'updateSettings', patch: { matchOrder: draft } })} />
     </>
   );
 }

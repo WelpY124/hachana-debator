@@ -256,9 +256,26 @@ export function matchLabel(state: Pick<StateLike, 'settings'>, bracket: Bracket,
   return count > 1 ? `${name} · דיון ${m.index + 1}` : name;
 }
 
-/** First playable, undecided match in natural order. */
-export function nextPlayableMatch(bracket: Bracket): MatchView | null {
-  return bracket.order.find((m) => m.status === 'ready') ?? null;
+/** All matches in the admin's planned order (unplanned ones keep their natural order, after the planned ones). */
+export function plannedOrder(bracket: Bracket, matchOrder: string[] = []): MatchView[] {
+  const rank = new Map(matchOrder.map((id, i) => [id, i]));
+  const natural = new Map(bracket.order.map((m, i) => [m.id, i]));
+  return bracket.order.slice().sort((a, b) => {
+    const ra = rank.get(a.id) ?? Infinity;
+    const rb = rank.get(b.id) ?? Infinity;
+    if (ra !== rb) return ra - rb;
+    return natural.get(a.id)! - natural.get(b.id)!;
+  });
+}
+
+/** First playable, undecided match, following the planned order. */
+export function nextPlayableMatch(bracket: Bracket, matchOrder: string[] = []): MatchView | null {
+  return plannedOrder(bracket, matchOrder).find((m) => m.status === 'ready') ?? null;
+}
+
+/** True when the topic must not be shown to the audience/judges yet. */
+export function isTopicHidden(meta: { secret?: boolean; revealed?: boolean } | undefined): boolean {
+  return !!meta?.secret && !meta.revealed;
 }
 
 /** Returns [forTeamId, againstTeamId] for a match. */

@@ -1,5 +1,6 @@
 'use client';
 
+import { useLayoutEffect, useRef } from 'react';
 import type { LiveState, PublicState, Settings, StageOwner, Team } from '@/lib/types';
 import { timerLevel, timerRemaining, stageDurationMs, type TimerLevel } from '@/lib/timer';
 import { t } from '@/lib/strings';
@@ -132,4 +133,51 @@ export function deepen(hex: string | undefined, maxLum = 0.13): string {
   }
   const h = (v: number) => Math.round(v).toString(16).padStart(2, '0');
   return `#${h(r)}${h(g)}${h(b)}`;
+}
+
+/**
+ * Text that shrinks (between `max` and `min` em) until it fits its box, so long topics
+ * never get clipped. The element needs a bounded height (e.g. max-height in CSS).
+ */
+export function FitText({
+  text,
+  className,
+  max,
+  min,
+  title,
+}: {
+  text: string;
+  className?: string;
+  max: number;
+  min: number;
+  title?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      let size = max;
+      el.style.fontSize = `${size}em`;
+      // Glyphs can poke slightly outside the line box, so allow a small, size-relative tolerance.
+      const overflows = () => {
+        const tol = parseFloat(getComputedStyle(el).fontSize) * 0.25;
+        return el.scrollHeight > el.clientHeight + tol || el.scrollWidth > el.clientWidth + 2;
+      };
+      for (let i = 0; i < 60 && size > min && overflows(); i++) {
+        size = Math.max(min, size * 0.94);
+        el.style.fontSize = `${size}em`;
+      }
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    if (el.parentElement) ro.observe(el.parentElement);
+    void document.fonts?.ready.then(fit);
+    return () => ro.disconnect();
+  }, [text, max, min]);
+  return (
+    <div ref={ref} className={className} title={title}>
+      {text}
+    </div>
+  );
 }

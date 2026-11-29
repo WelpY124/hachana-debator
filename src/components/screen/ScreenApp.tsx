@@ -7,7 +7,7 @@ import { audioReady, unlockAudio, useBuzzer, useNow, usePoll } from '@/lib/clien
 import { formatClock } from '@/lib/util';
 import { t } from '@/lib/strings';
 import BracketView from '../BracketView';
-import { deepen, onColor, ownerLabel, teamOf, timerInfo } from '../shared';
+import { deepen, FitText, onColor, ownerLabel, teamOf, timerInfo } from '../shared';
 
 interface StateResponse {
   rev: number;
@@ -215,7 +215,9 @@ function DebateScene({
   const againstTeam = teamOf(state, againstId);
   const ti = timerInfo(live, settings, now);
   useBuzzer(ti.key, ti.remaining, ti.running, buzz && settings.buzzerScreen && live.phase === 'running');
-  const topic = state.matchMeta[match.id]?.topic;
+  const meta = state.matchMeta[match.id];
+  const topic = meta?.topic;
+  const secret = !!meta?.secret && !meta.revealed;
   const label = matchLabel(state, bracket, match);
   const ended = live.phase === 'ended' || !!state.results[match.id];
   const running = live.phase === 'running' && !ended;
@@ -235,7 +237,11 @@ function DebateScene({
         <div className="vs-badge">{t.common.vs}</div>
         <div className="vs-top">
           <div className="kicker">{label}</div>
-          {topic && <div className="vs-topic">{topic}</div>}
+          {secret ? (
+            <div className="vs-topic secret">{t.screen.secretTopic}</div>
+          ) : (
+            topic && <FitText className="vs-topic" text={topic} max={2.4} min={1.1} />
+          )}
         </div>
         <div className="vs-bottom">{t.screen.startingSoon}</div>
       </div>
@@ -257,7 +263,11 @@ function DebateScene({
   return (
     <Slide bg={bg} className="s-debate">
       <SlideHead state={state} right={<span className="s-round">{label}</span>} />
-      {topic && <div className="s-topic">{topic}</div>}
+      {secret ? (
+        <div className="s-topic secret">{t.screen.secretTopic}</div>
+      ) : (
+        topic && <FitText className="s-topic" text={topic} max={2.1} min={1} />
+      )}
 
       {ended ? (
         <div className="s-main">
@@ -279,7 +289,7 @@ function DebateScene({
         <div className="s-main">
           <div className="s-stage-block" key={`stage-${live.stageIndex}`}>
             <div className="kicker">{t.stage.of(live.stageIndex + 1, settings.stages.length)}</div>
-            <div className="s-stage">{ti.stageName}</div>
+            <FitText className="s-stage" text={ti.stageName} max={6} min={2.6} />
             {ti.owner !== 'none' && (
               <div className="s-speaker">
                 <span className="mic">{t.stage.speaking}</span>
@@ -344,19 +354,20 @@ function WinnerScene({ state, bracket }: { state: PublicState; bracket: Bracket 
       <div className="s-center">
         <div className="w-label">{isFinal ? t.screen.champion : t.screen.winnerOf}</div>
         <div className="w-name">{winner.name}</div>
-        {state.matchMeta[m.id]?.topic && <div className="w-topic">{state.matchMeta[m.id].topic}</div>}
+        {state.matchMeta[m.id]?.topic && <FitText className="w-topic" text={state.matchMeta[m.id].topic} max={1.7} min={1} />}
       </div>
     </Slide>
   );
 }
 
 // ---------------------------------------------------------------- One-shot overlays
-const FLASH_MS = { coin: 7000, topic: 8000, draw: 0 } as const;
+const FLASH_MS = { coin: 7000, topic: 8000, reveal: 9000, draw: 0 } as const;
 
 function FlashOverlay({ state, bracket, now }: { state: PublicState; bracket: Bracket; now: number }) {
   const f = state.live.flash;
   if (!f || f.type === 'draw' || now - f.at > FLASH_MS[f.type] || now - f.at < -2000) return null;
   if (f.type === 'coin') return <CoinOverlay key={f.id} state={state} bracket={bracket} />;
+  if (f.type === 'reveal') return <RevealOverlay key={f.id} state={state} />;
   return <TopicOverlay key={f.id} state={state} />;
 }
 
@@ -418,9 +429,23 @@ function TopicOverlay({ state }: { state: PublicState }) {
   return (
     <div className="overlay slide" style={{ '--slide': deepen(state.settings.accentColor) } as CSSProperties}>
       <div className="kicker big">{t.screen.topicDraw}</div>
-      <div key={landed ? 'l' : 's'} className={`topic-slot ${landed ? 'landed' : 'spinning'}`}>
-        {shown}
-      </div>
+      <FitText key={landed ? 'l' : 's'} className={`topic-slot ${landed ? 'landed' : 'spinning'}`} text={shown} max={3.8} min={1.5} />
+    </div>
+  );
+}
+
+/** Secret topic reveal: a big question mark, then the topic lands. */
+function RevealOverlay({ state }: { state: PublicState }) {
+  const f = state.live.flash!;
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const id = setTimeout(() => setShown(true), 1600);
+    return () => clearTimeout(id);
+  }, [f.id]);
+  return (
+    <div className="overlay slide" style={{ '--slide': deepen(state.settings.accentColor) } as CSSProperties}>
+      <div className="kicker big">{t.screen.topicReveal}</div>
+      {shown ? <FitText className="topic-slot landed" text={f.topic ?? ''} max={3.8} min={1.5} /> : <div className="reveal-q">?</div>}
     </div>
   );
 }
