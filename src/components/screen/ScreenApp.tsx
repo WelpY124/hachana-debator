@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { PublicState, Scene, Team } from '@/lib/types';
 import { buildBracket, matchLabel, sidesOf, type Bracket, type MatchView } from '@/lib/bracket';
-import { audioReady, unlockAudio, useBuzzer, useNow, usePoll } from '@/lib/client';
+import { audioReady, playTimeUp, soundSpec, unlockAudio, useBuzzer, useNow, usePoll, useSoundPreload } from '@/lib/client';
 import { formatClock } from '@/lib/util';
 import { t } from '@/lib/strings';
 import BracketView from '../BracketView';
@@ -64,6 +64,7 @@ export default function ScreenApp({ embedded = false }: { embedded?: boolean }) 
     <div className="screen" style={vars}>
       <SlideStage scene={live.scene} render={render} />
       <FlashOverlay state={state} bracket={bracket} now={now} />
+      {!embedded && <SoundTest state={state} now={now} />}
       {!online && !embedded && <div className="screen-offline banner bad">{t.common.offline}</div>}
       {!embedded && (
         <div className={`screen-controls${needsSound ? ' attention' : ''}`}>
@@ -214,7 +215,7 @@ function DebateScene({
   const forTeam = teamOf(state, forId);
   const againstTeam = teamOf(state, againstId);
   const ti = timerInfo(live, settings, now);
-  useBuzzer(ti.key, ti.remaining, ti.running, buzz && settings.buzzerScreen && live.phase === 'running');
+  useBuzzer(ti.key, ti.remaining, ti.running, buzz && settings.buzzerScreen && live.phase === 'running', soundSpec(settings));
   const meta = state.matchMeta[match.id];
   const topic = meta?.topic;
   const secret = !!meta?.secret && !meta.revealed;
@@ -361,11 +362,11 @@ function WinnerScene({ state, bracket }: { state: PublicState; bracket: Bracket 
 }
 
 // ---------------------------------------------------------------- One-shot overlays
-const FLASH_MS = { coin: 7000, topic: 8000, reveal: 9000, draw: 0 } as const;
+const FLASH_MS = { coin: 7000, topic: 8000, reveal: 9000, draw: 0, sound: 0 } as const;
 
 function FlashOverlay({ state, bracket, now }: { state: PublicState; bracket: Bracket; now: number }) {
   const f = state.live.flash;
-  if (!f || f.type === 'draw' || now - f.at > FLASH_MS[f.type] || now - f.at < -2000) return null;
+  if (!f || f.type === 'draw' || f.type === 'sound' || now - f.at > FLASH_MS[f.type] || now - f.at < -2000) return null;
   if (f.type === 'coin') return <CoinOverlay key={f.id} state={state} bracket={bracket} />;
   if (f.type === 'reveal') return <RevealOverlay key={f.id} state={state} />;
   return <TopicOverlay key={f.id} state={state} />;
@@ -448,4 +449,20 @@ function RevealOverlay({ state }: { state: PublicState }) {
       {shown ? <FitText className="topic-slot landed" text={f.topic ?? ''} max={3.8} min={1.5} /> : <div className="reveal-q">?</div>}
     </div>
   );
+}
+
+/** Plays the time's-up sound when the admin presses "test on the projector" (and preloads uploaded sounds). */
+function SoundTest({ state, now }: { state: PublicState; now: number }) {
+  const spec = soundSpec(state.settings);
+  useSoundPreload(spec);
+  const played = useRef<string | null>(null);
+  const f = state.live.flash;
+  useEffect(() => {
+    if (f?.type === 'sound' && played.current !== f.id && now - f.at < 5000) {
+      played.current = f.id;
+      void playTimeUp(spec);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [f?.id]);
+  return null;
 }

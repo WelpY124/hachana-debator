@@ -23,6 +23,9 @@ export interface Team {
 
 export type WinnerRule = 'total' | 'average' | 'majority';
 
+export const SOUND_PRESETS = ['bell', 'beeps', 'gong', 'horn', 'chime'] as const;
+export type SoundPreset = (typeof SOUND_PRESETS)[number] | 'custom';
+
 export interface Settings {
   eventName: string;
   subtitle: string;
@@ -49,6 +52,11 @@ export interface Settings {
   autoStartNextStage: boolean;
   /** Planned play order (match ids). Unlisted matches follow in natural order. */
   matchOrder: string[];
+  /** Time's-up sound: a built-in preset or an uploaded file. */
+  sound: SoundPreset;
+  /** 0–1 */
+  soundVolume: number;
+  customSound: { id: string; name: string } | null;
 }
 
 export interface MatchMeta {
@@ -86,7 +94,7 @@ export interface TimerState {
 
 export interface Flash {
   id: string;
-  type: 'coin' | 'topic' | 'draw' | 'reveal';
+  type: 'coin' | 'topic' | 'draw' | 'reveal' | 'sound';
   at: number;
   matchId?: string;
   teamId?: string;

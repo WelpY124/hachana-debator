@@ -2,6 +2,8 @@
 // Client-side helpers: server clock sync, polling, ticking, audio.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Settings } from './types';
+import { renderPreset, type SoundSpec } from './sounds';
 
 // ---------------------------------------------------------------- Server clock
 let clockOffset = 0;
@@ -139,55 +141,67 @@ export function unlockAudio(): boolean {
 
 export const audioReady = () => !!ctx && ctx.state === 'running';
 
-/**
- * Soft "time's up" chime: three rising bell-like notes (C5 → E5 → G5) and a held C6.
- * Sine tones with a gentle attack and long natural decay, plus a quiet upper partial
- * for a bell colour, so it's clearly audible in a hall without being harsh.
- */
-export function playBuzzer() {
-  if (!unlockAudio() || !ctx) return;
-  const c = ctx;
-  const t0 = c.currentTime + 0.02;
-  const master = c.createGain();
-  master.gain.value = 0.9;
-  const comp = c.createDynamicsCompressor();
-  master.connect(comp);
-  comp.connect(c.destination);
+// ---------------------------------------------------------------- Time's-up sound
+const customBuffers = new Map<string, Promise<AudioBuffer | null>>();
 
-  const bell = (freq: number, at: number, dur: number, level: number) => {
-    const partials: [number, number][] = [
-      [1, 1],
-      [2, 0.25],
-      [3.01, 0.08],
-    ];
-    for (const [mult, amp] of partials) {
-      const o = c.createOscillator();
-      o.type = 'sine';
-      o.frequency.value = freq * mult;
-      const g = c.createGain();
-      const peak = level * amp;
-      g.gain.setValueAtTime(0.0001, at);
-      g.gain.linearRampToValueAtTime(peak, at + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.0001, at + dur / mult ** 0.5);
-      o.connect(g);
-      g.connect(master);
-      o.start(at);
-      o.stop(at + dur + 0.05);
-    }
-  };
-  bell(523.25, t0, 1.1, 0.32);
-  bell(659.25, t0 + 0.18, 1.1, 0.32);
-  bell(783.99, t0 + 0.36, 1.2, 0.32);
-  bell(1046.5, t0 + 0.6, 2.0, 0.28);
+function loadCustom(id: string): Promise<AudioBuffer | null> {
+  let p = customBuffers.get(id);
+  if (!p) {
+    p = (async () => {
+      try {
+        if (!ctx) ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+        const res = await fetch(`/api/sound/${id}`);
+        if (!res.ok) return null;
+        return await ctx.decodeAudioData(await res.arrayBuffer());
+      } catch {
+        return null;
+      }
+    })();
+    customBuffers.set(id, p);
+  }
+  return p;
 }
 
-/** Plays the buzzer once when the running timer crosses zero. */
-export function useBuzzer(key: string, remainingMs: number, running: boolean, enabled: boolean) {
+export function soundSpec(settings: Settings): SoundSpec {
+  return { sound: settings.sound, volume: settings.soundVolume, customId: settings.customSound?.id ?? null };
+}
+
+/** Plays the configured time's-up sound (falls back to the bell if a custom file can't be played). */
+export async function playTimeUp(spec: SoundSpec) {
+  if (!unlockAudio() || !ctx) return;
+  const c = ctx;
+  if (spec.sound === 'custom' && spec.customId) {
+    const buf = await loadCustom(spec.customId);
+    if (buf) {
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      const g = c.createGain();
+      g.gain.value = Math.max(0, Math.min(1, spec.volume)) * 1.4;
+      src.connect(g);
+      g.connect(c.destination);
+      src.start();
+      return;
+    }
+  }
+  renderPreset(c, spec.sound === 'custom' ? 'bell' : spec.sound, spec.volume, c.currentTime + 0.02);
+}
+
+/** Decode an uploaded sound ahead of time so it plays instantly at 0:00. */
+export function useSoundPreload(spec: SoundSpec) {
+  useEffect(() => {
+    if (spec.sound === 'custom' && spec.customId) void loadCustom(spec.customId);
+  }, [spec.sound, spec.customId]);
+}
+
+/** Plays the time's-up sound once when the running timer crosses zero. */
+export function useBuzzer(key: string, remainingMs: number, running: boolean, enabled: boolean, spec: SoundSpec) {
   const prev = useRef<{ key: string; rem: number } | null>(null);
+  useSoundPreload(spec);
   useEffect(() => {
     const p = prev.current;
-    if (enabled && running && p && p.key === key && p.rem > 0 && remainingMs <= 0) playBuzzer();
+    if (enabled && running && p && p.key === key && p.rem > 0 && remainingMs <= 0) void playTimeUp(spec);
     prev.current = { key, rem: remainingMs };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, remainingMs, running, enabled]);
 }
 

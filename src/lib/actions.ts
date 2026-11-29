@@ -1,7 +1,7 @@
 // All admin actions are applied here, as a pure function over the event state.
 // Side effects on the separate judge/score stores are returned as `effects` for the route to execute.
 
-import type { EventState, MatchMeta, Scene, Settings, Team } from './types';
+import { SOUND_PRESETS, type EventState, type MatchMeta, type Scene, type Settings, type Team } from './types';
 import { buildBracket, dependents, normalizeSeeding, randomSeeding } from './bracket';
 import { adjustTimer, freshTimer, goToStage, pauseTimer, startTimer } from './timer';
 import { defaultLive } from './defaults';
@@ -37,6 +37,7 @@ export type AdminAction =
   | { type: 'revealWinner'; matchId: string }
   | { type: 'advanceBracket'; matchId: string }
   | { type: 'clearFlash' }
+  | { type: 'testSound' }
   | { type: 'regenerateJudgeToken' }
   | { type: 'resetResults' }
   | { type: 'newEvent' }
@@ -46,7 +47,7 @@ export type AdminAction =
   | { type: 'undo' };
 
 /** Actions that are too small to be worth an undo step (they're trivially reversed by hand). */
-export const NO_HISTORY = new Set<AdminAction['type']>(['timerStart', 'timerPause', 'timerAdjust', 'clearFlash', 'undo']);
+export const NO_HISTORY = new Set<AdminAction['type']>(['timerStart', 'timerPause', 'timerAdjust', 'clearFlash', 'testSound', 'undo']);
 /** Actions that wipe data the undo history can't restore (ballots/judges): history is cleared. */
 export const CLEARS_HISTORY = new Set<AdminAction['type']>(['resetResults', 'newEvent']);
 
@@ -80,6 +81,13 @@ function sanitizeSettingsPatch(patch: Partial<Settings>, current: Settings): Set
   if (!['total', 'average', 'majority'].includes(s.winnerRule)) s.winnerRule = 'total';
   s.roundNames = Array.isArray(s.roundNames) ? s.roundNames.map((x) => String(x ?? '')) : [];
   s.matchOrder = Array.isArray(s.matchOrder) ? [...new Set(s.matchOrder.map(String))] : [];
+  if (!(SOUND_PRESETS as readonly string[]).includes(s.sound) && s.sound !== 'custom') s.sound = 'bell';
+  if (s.sound === 'custom' && !s.customSound) s.sound = 'bell';
+  s.soundVolume = Math.min(1, Math.max(0, Number(s.soundVolume) || 0));
+  s.customSound =
+    s.customSound && typeof s.customSound.id === 'string' && /^[a-f0-9]{8,64}$/.test(s.customSound.id)
+      ? { id: s.customSound.id, name: String(s.customSound.name ?? '').slice(0, 80) }
+      : null;
   return s;
 }
 
@@ -280,6 +288,9 @@ export function applyAction(prev: EventState, action: AdminAction, now: number):
       break;
     case 'clearFlash':
       live.flash = null;
+      break;
+    case 'testSound':
+      live.flash = { id: newId(), type: 'sound', at: now };
       break;
     case 'regenerateJudgeToken':
       state.judgeToken = newJudgeToken();

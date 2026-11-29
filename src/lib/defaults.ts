@@ -41,6 +41,9 @@ export function defaultSettings(): Settings {
     buzzerAdmin: false,
     autoStartNextStage: false,
     matchOrder: [],
+    sound: 'bell',
+    soundVolume: 0.9,
+    customSound: null,
   };
 }
 
