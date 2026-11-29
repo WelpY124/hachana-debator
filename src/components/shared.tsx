@@ -72,3 +72,64 @@ export function Toast({ msg, bad, onDone }: { msg: string; bad?: boolean; onDone
 export function formatTime(ms: number) {
   return new Date(ms).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
+
+/** Black or white text, whichever reads better on the given background colour. */
+export function onColor(hex: string | undefined): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex ?? '');
+  if (!m) return '#fff';
+  const n = parseInt(m[1], 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return L > 0.35 ? '#111' : '#fff';
+}
+
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3 className="grow">{title}</h3>
+          <button className="ghost small" onClick={onClose} aria-label={t.common.close}>
+            ✕
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function hexToRgb(hex: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex ?? '');
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function luminance([r, g, b]: [number, number, number]) {
+  const f = (v: number) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+
+/**
+ * Darken a colour just enough that white text reads well on it (used for full-bleed
+ * "slide" backgrounds). Saturated dark colours come back unchanged.
+ */
+export function deepen(hex: string | undefined, maxLum = 0.13): string {
+  const rgb = hexToRgb(hex ?? '');
+  if (!rgb) return '#1d2433';
+  let [r, g, b] = rgb;
+  for (let i = 0; i < 30 && luminance([r, g, b]) > maxLum; i++) {
+    r *= 0.92;
+    g *= 0.92;
+    b *= 0.92;
+  }
+  const h = (v: number) => Math.round(v).toString(16).padStart(2, '0');
+  return `#${h(r)}${h(g)}${h(b)}`;
+}

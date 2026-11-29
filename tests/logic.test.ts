@@ -132,3 +132,25 @@ describe('timer', () => {
     expect(timerRemaining(s.live.timer, 8000)).toBe(s.settings.stages[1].durationSec * 1000);
   });
 });
+
+describe('debate flow', () => {
+  it('end → resume returns to the live debate; resume refused once decided', () => {
+    let s = defaultState();
+    s = applyAction(s, { type: 'selectMatch', matchId: 'r0m0' }, 0).state;
+    s = applyAction(s, { type: 'startDebate' }, 0).state;
+    s = applyAction(s, { type: 'endDebate' }, 1).state;
+    expect(s.live.phase).toBe('ended');
+    s = applyAction(s, { type: 'resumeDebate' }, 2).state;
+    expect(s.live.phase).toBe('running');
+    const m = buildBracket(s).byId['r0m0'];
+    s = applyAction(s, { type: 'confirmWinner', matchId: 'r0m0', winnerId: m.teamA!, decidedBy: 'admin' }, 3).state;
+    expect(() => applyAction(s, { type: 'resumeDebate' }, 4)).toThrow();
+  });
+
+  it('actionLabel names the winner', async () => {
+    const { actionLabel } = await import('@/lib/history');
+    const s = defaultState();
+    expect(actionLabel({ type: 'confirmWinner', matchId: 'r0m0', winnerId: 't1', decidedBy: 'admin' }, s)).toContain(s.teams[0].name);
+    expect(actionLabel({ type: 'stageNext' }, s)).toBeTruthy();
+  });
+});

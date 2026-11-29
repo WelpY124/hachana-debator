@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Redis } from '@upstash/redis';
 import type { Ballot, EventState, Judge } from './types';
+import type { HistoryEntry, UndoInfo } from './history';
 import { defaultSettings, defaultState } from './defaults';
 
 export interface Store {
@@ -23,7 +24,13 @@ export interface Store {
   clearBallots(matchIds: 'all' | string[]): Promise<void>;
   getAllBallots(): Promise<Record<string, Record<string, Ballot>>>;
   importAll(data: { state: EventState; judges: Judge[]; ballots: Record<string, Record<string, Ballot>> }): Promise<void>;
+  pushHistory(e: HistoryEntry): Promise<void>;
+  popHistory(): Promise<HistoryEntry | null>;
+  peekHistory(): Promise<UndoInfo | null>;
+  clearHistory(): Promise<void>;
 }
+
+export const HISTORY_LIMIT = 25;
 
 /** Fill in fields added in newer versions so old saved/imported events keep working. */
 export function migrateState(raw: Partial<EventState> | null | undefined): EventState {
@@ -52,6 +59,8 @@ function redisStore(redis: Redis, prefix: string): Store {
     judges: `${prefix}:judges`,
     scoreIndex: `${prefix}:scoreidx`,
     scores: (m: string) => `${prefix}:scores:${m}`,
+    hist: `${prefix}:history`,
+    histLabels: `${prefix}:historyLabels`,
   };
   const bump = () => redis.incr(k.rev);
 
@@ -135,12 +144,33 @@ function redisStore(redis: Redis, prefix: string): Store {
       p.incr(k.rev);
       await p.exec();
     },
+    async pushHistory(e) {
+      await redis
+        .pipeline()
+        .lpush(k.hist, e)
+        .ltrim(k.hist, 0, HISTORY_LIMIT - 1)
+        .lpush(k.histLabels, { label: e.label, at: e.at })
+        .ltrim(k.histLabels, 0, HISTORY_LIMIT - 1)
+        .exec();
+    },
+    async popHistory() {
+      const [e] = await redis.pipeline().lpop<HistoryEntry>(k.hist).lpop(k.histLabels).exec<[HistoryEntry | null, unknown]>();
+      return e ?? null;
+    },
+    async peekHistory() {
+      const [top] = await redis.lrange<UndoInfo>(k.histLabels, 0, 0);
+      return top ?? null;
+    },
+    async clearHistory() {
+      await redis.del(k.hist, k.histLabels);
+    },
   };
   return store;
 }
 
 // ---------------------------------------------------------------- Local file
 interface FileData {
+  history?: HistoryEntry[];
   rev: number;
   state: EventState;
   judges: Record<string, Judge>;
@@ -156,7 +186,13 @@ function fileStore(): Store {
     if (g.__debateFile) return g.__debateFile;
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as FileData;
-      g.__debateFile = { rev: raw.rev ?? 1, state: migrateState(raw.state), judges: raw.judges ?? {}, ballots: raw.ballots ?? {} };
+      g.__debateFile = {
+        rev: raw.rev ?? 1,
+        state: migrateState(raw.state),
+        judges: raw.judges ?? {},
+        ballots: raw.ballots ?? {},
+        history: raw.history ?? [],
+      };
     } catch {
       g.__debateFile = { rev: 1, state: defaultState(), judges: {}, ballots: {} };
     }
@@ -242,6 +278,24 @@ function fileStore(): Store {
         d.judges = Object.fromEntries(judges.map((j) => [j.id, clone(j)]));
         d.ballots = clone(ballots);
       });
+    },
+    async pushHistory(e) {
+      write((d) => {
+        d.history = [clone(e), ...(d.history ?? [])].slice(0, HISTORY_LIMIT);
+      }, false);
+    },
+    async popHistory() {
+      const d = load();
+      const e = d.history?.shift() ?? null;
+      persist();
+      return e;
+    },
+    async peekHistory() {
+      const e = load().history?.[0];
+      return e ? { label: e.label, at: e.at } : null;
+    },
+    async clearHistory() {
+      write((d) => (d.history = []), false);
     },
   };
 }

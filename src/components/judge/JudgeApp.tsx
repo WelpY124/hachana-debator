@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { Ballot, Judge, Param, PublicState, Team } from '@/lib/types';
 import { buildBracket, matchLabel, sidesOf, type MatchView } from '@/lib/bracket';
-import { lsGet, lsSet, useNow, usePoll } from '@/lib/client';
+import { lsGet, lsSet, useNow, usePoll, useWakeLock } from '@/lib/client';
 import { formatClock } from '@/lib/util';
 import { formatScore } from '@/lib/scoring';
 import { t } from '@/lib/strings';
-import { formatTime, ownerLabel, teamOf, timerInfo, Toast } from '../shared';
+import { deepen, formatTime, onColor, ownerLabel, teamOf, timerInfo, Toast } from '../shared';
 
 interface JudgeResp {
   rev?: number;
@@ -60,47 +60,39 @@ export default function JudgeApp({ token }: { token: string }) {
     if (data?.judgeUnknown && me) setMe(null);
   }, [data?.judgeUnknown, me, setMe]);
 
+  const state = data?.state;
+  useWakeLock(!!(me && state?.live.matchId && state.live.phase !== 'setup'));
+
   if (data?.invalidToken)
     return (
-      <main className="judge">
-        <div className="judge-msg">{t.judge.invalidLink}</div>
+      <main className="j">
+        <div className="j-empty">
+          <h2>{t.judge.title}</h2>
+          <p>{t.judge.invalidLink}</p>
+        </div>
       </main>
     );
-  const state = data?.state;
   if (!ready || !state)
     return (
-      <main className="judge">
-        <div className="judge-msg">{t.common.loading}</div>
+      <main className="j">
+        <div className="j-empty">{t.common.loading}</div>
       </main>
     );
 
-  const accent = { '--accent': state.settings.accentColor } as CSSProperties;
+  const vars = { '--accent': state.settings.accentColor, '--on-accent': onColor(state.settings.accentColor) } as CSSProperties;
   return (
-    <main className="judge" style={accent}>
-      <header className="judge-head">
-        {state.settings.logoUrl && <img className="logo" src={state.settings.logoUrl} alt="" />}
-        <div className="grow">
-          <div style={{ fontWeight: 700 }}>{state.settings.eventName}</div>
-          {me && <div className="small muted">{me.name}</div>}
-        </div>
-        <span className={`dot ${online ? 'ok' : 'bad'}`} title={online ? t.common.online : t.common.offline} />
-        {me && (
-          <button className="small ghost" onClick={() => setMe(null)}>
-            {t.judge.notYou}
-          </button>
-        )}
-      </header>
-      {!online && <div className="banner bad small" style={{ marginBottom: '.6rem' }}>{t.common.offline}</div>}
+    <main className="j" style={vars}>
       {me ? (
-        <ScoringView token={token} me={me} state={state} serverBallot={data?.ballot ?? null} />
+        <JudgeHome token={token} me={me} state={state} serverBallot={data?.ballot ?? null} online={online} onLogout={() => setMe(null)} />
       ) : (
-        <NameForm token={token} onJoined={setMe} />
+        <NameForm token={token} state={state} onJoined={setMe} />
       )}
     </main>
   );
 }
 
-function NameForm({ token, onJoined }: { token: string; onJoined: (m: Me) => void }) {
+// ---------------------------------------------------------------- Sign-in
+function NameForm({ token, state, onJoined }: { token: string; state: PublicState; onJoined: (m: Me) => void }) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -125,31 +117,136 @@ function NameForm({ token, onJoined }: { token: string; onJoined: (m: Me) => voi
     }
   };
   return (
-    <form className="card col" onSubmit={submit} style={{ marginTop: '2rem' }}>
-      <h2>{t.judge.title}</h2>
+    <form className="j-empty" onSubmit={submit} style={{ alignItems: 'stretch', textAlign: 'start', justifyContent: 'center' }}>
+      {state.settings.logoUrl && <img className="logo" src={state.settings.logoUrl} alt="" style={{ alignSelf: 'center' }} />}
+      <div className="center" style={{ marginBottom: '1rem' }}>
+        <div className="muted small">{state.settings.eventName}</div>
+        <h2>{t.judge.title}</h2>
+      </div>
       <label className="field">
         {t.judge.enterName}
-        <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t.judge.namePlaceholder} maxLength={40} />
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder={t.judge.namePlaceholder}
+          maxLength={40}
+          autoComplete="name"
+          enterKeyHint="go"
+          style={{ minHeight: 52, fontSize: '1.1rem' }}
+        />
       </label>
-      {err && <div className="banner bad small">{err}</div>}
-      <button className="primary big" disabled={busy || !name.trim()}>
+      <div className="hint">{t.judge.nameHint}</div>
+      {err && <div className="banner bad">{err}</div>}
+      <button className="primary lg block" disabled={busy || !name.trim()}>
         {t.judge.join}
       </button>
     </form>
   );
 }
 
-function sameScores(a: Scores, b: Scores, teamIds: string[], params: Param[]) {
-  return teamIds.every((tid) => params.every((p) => a[tid]?.[p.id] === b[tid]?.[p.id]));
+// ---------------------------------------------------------------- Top bar
+function TopBar({
+  state,
+  match,
+  me,
+  online,
+  onLogout,
+}: {
+  state: PublicState;
+  match: MatchView | null;
+  me: Me;
+  online: boolean;
+  onLogout: () => void;
+}) {
+  const now = useNow(250);
+  const [menu, setMenu] = useState(false);
+  const { live, settings } = state;
+  let content: React.ReactNode = <span className="stage">{settings.eventName}</span>;
+  if (match && live.phase === 'running') {
+    const [forId, againstId] = sidesOf(state, match);
+    const ti = timerInfo(live, settings, now);
+    content = (
+      <>
+        <span className="stage">
+          <b>{ti.stageName}</b> · {ownerLabel(ti.owner, settings, teamOf(state, forId), teamOf(state, againstId))}
+        </span>
+        {!ti.running && ti.level !== 'over' && <span className="muted tiny">{t.stage.paused}</span>}
+        <span className={`time num ltr ${ti.level}`}>{formatClock(ti.remaining)}</span>
+      </>
+    );
+  }
+  return (
+    <div className="j-bar">
+      <span className={`dot ${online ? 'ok' : 'bad'}`} title={online ? t.common.online : t.common.offline} />
+      {content}
+      <button className="ghost small icon" aria-label={t.judge.menu} onClick={() => setMenu((x) => !x)}>
+        ⋮
+      </button>
+      {menu && (
+        <div className="j-menu" onClick={() => setMenu(false)}>
+          <div className="small muted" style={{ padding: '.4rem .6rem' }}>
+            {me.name}
+          </div>
+          <button onClick={() => confirm(t.judge.confirmSwitch) && onLogout()}>{t.judge.notYou}</button>
+        </div>
+      )}
+    </div>
+  );
 }
 
-function ScoringView({ token, me, state, serverBallot }: { token: string; me: Me; state: PublicState; serverBallot: Ballot | null }) {
+function JudgeHome({
+  token,
+  me,
+  state,
+  serverBallot,
+  online,
+  onLogout,
+}: {
+  token: string;
+  me: Me;
+  state: PublicState;
+  serverBallot: Ballot | null;
+  online: boolean;
+  onLogout: () => void;
+}) {
   const bracket = useMemo(() => buildBracket(state), [state]);
-  const live = state.live;
-  const match = live.matchId ? bracket.byId[live.matchId] : null;
-  if (!match || !match.teamA || !match.teamB) return <div className="judge-msg">{t.judge.waiting}</div>;
-  return <MatchScoring key={match.id} token={token} me={me} state={state} match={match} label={matchLabel(state, bracket, match)} serverBallot={serverBallot?.matchId === match.id ? serverBallot : null} />;
+  const match = state.live.matchId ? bracket.byId[state.live.matchId] ?? null : null;
+  const ready = match && match.teamA && match.teamB;
+  return (
+    <>
+      <TopBar state={state} match={ready ? match : null} me={me} online={online} onLogout={onLogout} />
+      {!online && (
+        <div className="banner bad small" style={{ margin: '.75rem 1rem 0' }}>
+          {t.common.offline}
+        </div>
+      )}
+      {ready ? (
+        <MatchScoring
+          key={match.id}
+          token={token}
+          me={me}
+          state={state}
+          match={match}
+          label={matchLabel(state, bracket, match)}
+          serverBallot={serverBallot?.matchId === match.id ? serverBallot : null}
+        />
+      ) : (
+        <div className="j-empty">
+          {state.settings.logoUrl && <img className="logo" src={state.settings.logoUrl} alt="" />}
+          <h2>{t.judge.waitingTitle}</h2>
+          <p>{t.judge.waitingBody}</p>
+        </div>
+      )}
+    </>
+  );
 }
+
+// ---------------------------------------------------------------- Scoring
+const countFilled = (draft: Scores, teamId: string, params: Param[]) => params.filter((p) => Number.isFinite(draft[teamId]?.[p.id])).length;
+const sameScores = (a: Scores, b: Scores, teamIds: string[], params: Param[]) =>
+  teamIds.every((tid) => params.every((p) => a[tid]?.[p.id] === b[tid]?.[p.id]));
+const teamTotal = (draft: Scores, teamId: string, params: Param[]) => params.reduce((s, p) => s + (draft[teamId]?.[p.id] ?? 0), 0);
 
 function MatchScoring({
   token,
@@ -176,13 +273,20 @@ function MatchScoring({
   const [draft, setDraft] = useState<Scores>(() => lsGet<Scores | null>(draftKey, null) ?? serverBallot?.scores ?? {});
   const [sent, setSent] = useState<Ballot | null>(null);
   const [sending, setSending] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [toast, setToast] = useState<{ msg: string; bad?: boolean } | null>(null);
+  const [tab, setTab] = useState<string>(() => teamIds.find((id) => countFilled(draft, id, params) < params.length) ?? teamIds[0]);
 
-  // If the server knows a ballot and we have no local draft (e.g. new phone), adopt it.
   useEffect(() => {
     if (serverBallot && Object.keys(draft).length === 0) setDraft(serverBallot.scores);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverBallot?.submittedAt]);
+
+  // Before any score is entered, follow side changes (e.g. a coin flip) so the "For" team opens first.
+  useEffect(() => {
+    if (Object.keys(draft).length === 0) setTab(teamIds[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [teamIds[0]]);
 
   useEffect(() => {
     if (!toast) return;
@@ -191,17 +295,30 @@ function MatchScoring({
   }, [toast]);
 
   const official = sent && (!serverBallot || sent.submittedAt >= serverBallot.submittedAt) ? sent : serverBallot;
-  const setScore = (teamId: string, paramId: string, v: number) => {
-    const next = { ...draft, [teamId]: { ...(draft[teamId] ?? {}), [paramId]: v } };
-    setDraft(next);
-    lsSet(draftKey, next);
-  };
-  const total = (teamId: string) => params.reduce((s, p) => s + (draft[teamId]?.[p.id] ?? 0), 0);
-  const filled = teamIds.reduce((n, tid) => n + params.filter((p) => Number.isFinite(draft[tid]?.[p.id])).length, 0);
+  const open = live.scoringOpen;
+  const closed = !open && live.phase !== 'setup';
+  const editable = !closed;
+  const filled = teamIds.reduce((n, tid) => n + countFilled(draft, tid, params), 0);
   const needed = teamIds.length * params.length;
   const complete = filled === needed;
   const dirty = !official || !sameScores(draft, official.scores, teamIds, params);
-  const open = live.scoringOpen;
+
+  const setScore = (teamId: string, paramId: string, v: number) => {
+    if (!editable) return;
+    const next = { ...draft, [teamId]: { ...(draft[teamId] ?? {}), [paramId]: v } };
+    setDraft(next);
+    lsSet(draftKey, next);
+    try {
+      navigator.vibrate?.(8);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const switchTab = (id: string) => {
+    setTab(id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const send = async () => {
     setSending(true);
@@ -219,6 +336,7 @@ function MatchScoring({
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || 'error');
       setSent(j.ballot);
+      setReviewing(false);
       setToast({ msg: t.judge.sent });
     } catch (e) {
       setToast({ msg: String((e as Error).message), bad: true });
@@ -227,103 +345,192 @@ function MatchScoring({
     }
   };
 
-  let status: string;
-  let statusCls = 'muted';
-  if (!open) {
-    if (official) {
-      status = live.phase === 'setup' ? t.judge.waitingStart : t.judge.closedSent;
-      statusCls = 'ok';
-    } else {
-      status = live.phase === 'setup' ? t.judge.waitingStart : t.judge.closedNotSent;
-    }
-  } else if (official && !dirty) {
-    status = t.judge.sentAt(formatTime(official.submittedAt));
-    statusCls = 'ok';
-  } else if (official && dirty) {
-    status = t.judge.unsentChanges;
+  const team = teams.find((x) => x.id === tab) ?? teams[0];
+  const other = teams.find((x) => x.id !== team.id)!;
+  const teamDone = countFilled(draft, team.id, params) === params.length;
+  const otherDone = countFilled(draft, other.id, params) === params.length;
+
+  // Footer status + button
+  let status = '';
+  let statusCls = '';
+  let button: React.ReactNode = null;
+  if (closed) {
+    status = official ? t.judge.closedSent : t.judge.closedNotSent;
+    statusCls = official ? 'ok' : 'warn';
+  } else if (!open) {
+    status = t.judge.notOpen;
+    button = (
+      <button className="primary" disabled>
+        {t.judge.review}
+      </button>
+    );
+  } else if (!complete) {
+    status = official && dirty ? t.judge.unsentChanges : '';
     statusCls = 'warn';
+    button = (
+      <button className="primary" disabled>
+        {t.judge.remaining(needed - filled)}
+      </button>
+    );
+  } else if (official && !dirty) {
+    status = `${t.judge.sent} · ${t.judge.sentAt(formatTime(official.submittedAt))}`;
+    statusCls = 'ok';
+    button = <div className="hint center">{t.judge.reviewHint}</div>;
   } else {
-    status = `${t.judge.notSent} · ${t.judge.filled(filled, needed)}`;
+    status = official ? t.judge.unsentChanges : '';
+    statusCls = 'warn';
+    button = (
+      <button className="primary" onClick={() => setReviewing(true)}>
+        {official ? t.judge.update : t.judge.review}
+      </button>
+    );
   }
 
   return (
     <>
-      <div className="small muted">{label}</div>
-      {state.matchMeta[match.id]?.topic && <div className="judge-topic">{state.matchMeta[match.id].topic}</div>}
-      <JudgeTimer state={state} forTeam={teamOf(state, forId)} againstTeam={teamOf(state, againstId)} />
+      <div className="j-body">
+        <div className="j-match">
+          <div className="round">{label}</div>
+          {state.matchMeta[match.id]?.topic && <div className="topic">{state.matchMeta[match.id].topic}</div>}
+        </div>
 
-      {teams.map((team) => (
-        <section key={team.id} className="team-card" style={{ '--team': team.color } as CSSProperties}>
-          <h2>
-            <span className={`side-tag ${team.id === forId ? 'for' : 'against'}`}>
-              {team.id === forId ? settings.forLabel : settings.againstLabel}
-            </span>
-            {team.name}
-            <span className="team-total num">
-              {t.judge.total}: <b>{formatScore(total(team.id))}</b>
-            </span>
-          </h2>
-          {params.map((p) => (
-            <div key={p.id} className="param">
-              <div className="param-name">
-                <span>{p.name}</span>
-                <span className="num muted">{draft[team.id]?.[p.id] ?? '–'}</span>
-              </div>
-              <ScoreInput
-                min={settings.scoreMin}
-                max={settings.scoreMax}
-                value={draft[team.id]?.[p.id]}
-                onChange={(v) => setScore(team.id, p.id, v)}
-              />
+        <div className="j-tabs" role="tablist">
+          {teams.map((tm) => {
+            const n = countFilled(draft, tm.id, params);
+            const done = n === params.length;
+            return (
+              <button
+                key={tm.id}
+                role="tab"
+                aria-selected={tm.id === team.id}
+                className={`j-tab${tm.id === team.id ? ' on' : ''}`}
+                style={{ '--team': tm.color, '--team-deep': deepen(tm.color) } as CSSProperties}
+                onClick={() => switchTab(tm.id)}
+              >
+                <span className="tname">{tm.name}</span>
+                <span className="tmeta">
+                  <span>{tm.id === forId ? settings.forLabel : settings.againstLabel}</span>·
+                  {done ? (
+                    <span className="complete">
+                      ✓ {formatScore(teamTotal(draft, tm.id, params))}
+                    </span>
+                  ) : (
+                    <span>{t.judge.filled(n, params.length)}</span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {live.phase === 'setup' && <div className="banner info">{t.judge.setupBody}</div>}
+
+        <section
+          key={team.id}
+          className="j-card"
+          style={{ '--team': team.color, '--team-deep': deepen(team.color), '--on-team': onColor(team.color) } as CSSProperties}
+        >
+          <div className="j-card-head">
+            <div className="grow">
+              <div className="kicker">{t.judge.scoringFor}</div>
+              <div className="who">{team.name}</div>
             </div>
-          ))}
-        </section>
-      ))}
-
-      <footer className="judge-footer">
-        <div className="judge-footer-inner">
-          <div className={`center small ${statusCls === 'ok' ? '' : ''}`}>
-            <span className={`pill ${statusCls === 'muted' ? '' : statusCls}`}>{status}</span>
+            <span className="side">{team.id === forId ? settings.forLabel : settings.againstLabel}</span>
           </div>
-          {open && (
-            <button className="primary" disabled={!complete || !dirty || sending} onClick={send}>
-              {sending ? t.judge.sending : official ? t.judge.update : t.judge.send}
-            </button>
-          )}
-          {open && official && !dirty && <div className="center tiny muted">{t.judge.canEdit}</div>}
+          <div className="j-card-body">
+            {params.map((p) => {
+              const v = draft[team.id]?.[p.id];
+              return (
+                <div key={p.id} className="j-param">
+                  <div className="pname">
+                    <span>{p.name}</span>
+                    <span className={`pval num${v !== undefined ? ' set' : ''}`}>{v ?? '–'}</span>
+                  </div>
+                  <ScoreInput min={settings.scoreMin} max={settings.scoreMax} value={v} disabled={!editable} onChange={(x) => setScore(team.id, p.id, x)} />
+                </div>
+              );
+            })}
+            <div className="j-team-total">
+              <span>
+                {t.judge.total} · {team.name}
+              </span>
+              <b className="num">{formatScore(teamTotal(draft, team.id, params))}</b>
+            </div>
+          </div>
+        </section>
+        {editable && teamDone && !otherDone && (
+          <button
+            className="block lg j-next"
+            style={{ '--team-deep': deepen(other.color), '--team': other.color } as CSSProperties}
+            onClick={() => switchTab(other.id)}
+          >
+            {t.judge.continueTo(other.name)}
+          </button>
+        )}
+      </div>
+
+      <footer className="j-foot">
+        <div className="j-foot-inner">
+          {status && <div className={`status ${statusCls}`}>{status}</div>}
+          {button}
         </div>
       </footer>
+
+      {reviewing && (
+        <div className="j-sheet-backdrop" onClick={() => !sending && setReviewing(false)}>
+          <div className="j-sheet" onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ fontSize: '1.2rem' }}>{t.judge.reviewTitle}</h2>
+            {teams.map((tm) => (
+              <div key={tm.id} className="review-team" style={{ '--team': tm.color } as CSSProperties}>
+                <div className="rt-head">
+                  <span>{tm.name}</span>
+                  <span className="num">
+                    {t.judge.total}: {formatScore(teamTotal(draft, tm.id, params))}
+                  </span>
+                </div>
+                {params.map((p) => (
+                  <div key={p.id} className="rt-row">
+                    <span>{p.name}</span>
+                    <b>{draft[tm.id]?.[p.id]}</b>
+                  </div>
+                ))}
+              </div>
+            ))}
+            <div className="hint center">{t.judge.reviewHint}</div>
+            <button className="primary lg block" disabled={sending} onClick={send}>
+              {sending ? t.judge.sending : t.judge.confirmSend}
+            </button>
+            <button className="lg block" disabled={sending} onClick={() => setReviewing(false)}>
+              {t.judge.backToEdit}
+            </button>
+          </div>
+        </div>
+      )}
       {toast && <Toast msg={toast.msg} bad={toast.bad} onDone={() => setToast(null)} />}
     </>
   );
 }
 
-function JudgeTimer({ state, forTeam, againstTeam }: { state: PublicState; forTeam: Team | null; againstTeam: Team | null }) {
-  const now = useNow(250);
-  const { live, settings } = state;
-  if (live.phase !== 'running') return null;
-  const ti = timerInfo(live, settings, now);
-  return (
-    <div className="judge-timer">
-      <div>
-        <div style={{ fontWeight: 600 }}>{ti.stageName}</div>
-        <div className="small muted">{ownerLabel(ti.owner, settings, forTeam, againstTeam)}</div>
-      </div>
-      <div className={`clock num ${ti.level}`}>
-        {formatClock(ti.remaining)}
-        {!ti.running && ti.level !== 'over' && <span className="tiny muted"> ⏸</span>}
-      </div>
-    </div>
-  );
-}
-
-function ScoreInput({ min, max, value, onChange }: { min: number; max: number; value?: number; onChange: (v: number) => void }) {
+function ScoreInput({
+  min,
+  max,
+  value,
+  disabled,
+  onChange,
+}: {
+  min: number;
+  max: number;
+  value?: number;
+  disabled?: boolean;
+  onChange: (v: number) => void;
+}) {
   const count = max - min + 1;
   if (count <= 12) {
+    const cols = count <= 4 ? 'c4' : count > 10 ? 'c6' : '';
     return (
-      <div className={`score-buttons${count > 10 ? ' many' : ''}`}>
+      <div className={`nums ${cols}`}>
         {Array.from({ length: count }, (_, i) => min + i).map((v) => (
-          <button key={v} type="button" className={value === v ? 'sel' : ''} onClick={() => onChange(v)}>
+          <button key={v} type="button" disabled={disabled} className={value === v ? 'sel' : ''} onClick={() => onChange(v)} aria-pressed={value === v}>
             {v}
           </button>
         ))}
@@ -332,13 +539,16 @@ function ScoreInput({ min, max, value, onChange }: { min: number; max: number; v
   }
   const cur = value ?? Math.round((min + max) / 2);
   return (
-    <div className="stepper">
-      <button type="button" onClick={() => onChange(Math.max(min, cur - 1))}>−</button>
+    <div className="stepper-in ltr">
+      <button type="button" disabled={disabled} onClick={() => onChange(Math.max(min, cur - 1))}>
+        −
+      </button>
       <input
         type="number"
         inputMode="numeric"
         min={min}
         max={max}
+        disabled={disabled}
         value={value ?? ''}
         placeholder="–"
         onChange={(e) => {
@@ -346,7 +556,9 @@ function ScoreInput({ min, max, value, onChange }: { min: number; max: number; v
           if (e.target.value !== '' && Number.isFinite(v)) onChange(Math.min(max, Math.max(min, Math.round(v))));
         }}
       />
-      <button type="button" onClick={() => onChange(Math.min(max, cur + 1))}>+</button>
+      <button type="button" disabled={disabled} onClick={() => onChange(Math.min(max, cur + 1))}>
+        +
+      </button>
       <span className="muted small">
         {min}–{max}
       </span>

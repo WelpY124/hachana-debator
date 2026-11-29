@@ -133,4 +133,6 @@ export interface AdminSnapshot {
   ballots: Record<string, Ballot>;
   storeKind: 'redis' | 'file';
   warnings: string[];
+  /** What the Undo button would revert, if anything. */
+  undo: { label: string; at: number } | null;
 }

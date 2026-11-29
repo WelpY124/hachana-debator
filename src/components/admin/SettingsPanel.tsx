@@ -19,13 +19,13 @@ export default function SettingsPanel() {
     <div className="settings-layout">
       <nav className="settings-nav">
         {SECTIONS.map((s) => (
-          <button key={s} className={section === s ? 'active' : ''} onClick={() => setSection(s)}>
+          <button key={s} className={section === s ? 'on' : ''} onClick={() => setSection(s)}>
             {t.settings.tabs[s]}
           </button>
         ))}
       </nav>
-      <div className="card" key={section}>
-        <h3>{t.settings.tabs[section]}</h3>
+      <div className="card settings-section" key={section}>
+        <h2>{t.settings.tabs[section]}</h2>
         {section === 'event' && <EventSection />}
         {section === 'teams' && <TeamsSection />}
         {section === 'bracket' && <BracketSection />}
@@ -124,10 +124,10 @@ function EventSection() {
       let data = c.toDataURL('image/webp', 0.85);
       if (!data.startsWith('data:image/webp')) data = c.toDataURL('image/png');
       URL.revokeObjectURL(url);
-      if (data.length > 600_000) return notify('התמונה גדולה מדי', true);
+      if (data.length > 600_000) return notify(t.settings.logoTooBig, true);
       set({ logoUrl: data });
     };
-    img.onerror = () => notify('לא ניתן לקרוא את הקובץ', true);
+    img.onerror = () => notify(t.settings.logoBad, true);
     img.src = url;
   };
 
@@ -155,10 +155,10 @@ function EventSection() {
           <input value={draft.againstLabel} onChange={(e) => set({ againstLabel: e.target.value })} />
         </label>
       </div>
-      <h4 style={{ marginTop: '1.2rem' }}>{t.settings.logo}</h4>
+      <h3>{t.settings.logo}</h3>
       <div className="row" style={{ alignItems: 'flex-start' }}>
         {draft.logoUrl && <img src={draft.logoUrl} alt="" style={{ maxHeight: 90, maxWidth: 200, borderRadius: 8, background: '#fff1' }} />}
-        <div className="col">
+        <div className="stack">
           <label className="btn small">
             {t.settings.logoUpload}
             <input type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
@@ -191,7 +191,7 @@ function TeamsSection() {
   const add = () => {
     const used = new Set(draft.map((x) => x.color));
     const color = TEAM_COLORS.find((c) => !used.has(c)) ?? '#888888';
-    setDraft([...draft, { id: newId('t'), name: `קבוצה ${draft.length + 1}`, color }]);
+    setDraft([...draft, { id: newId('t'), name: t.settings.newTeam(draft.length + 1), color }]);
   };
   const sizeChanges = bracketSize(draft.length) !== bracketSize(snap.state.teams.length);
   return (
@@ -210,11 +210,9 @@ function TeamsSection() {
           />
         </div>
       ))}
-      <div className="row" style={{ marginTop: '.6rem' }}>
+      <div className="row">
         <button onClick={add}>{t.settings.addTeam}</button>
-        <span className="muted small">
-          {draft.length} · {t.admin.bracket}: {bracketSize(Math.max(2, draft.length))}
-        </span>
+        <span className="muted small">{t.settings.teamsCount(draft.length, bracketSize(Math.max(2, draft.length)))}</span>
       </div>
       <SaveBar dirty={dirty} onReset={reset} onSave={() => act({ type: 'setTeams', teams: draft })} />
     </>
@@ -247,17 +245,17 @@ function BracketSection() {
 
   return (
     <>
-      <h4>{t.settings.seeding}</h4>
+      <h3>{t.settings.seeding}</h3>
       <div className="form-grid">
         {Array.from({ length: seed.draft.length / 2 }, (_, m) => (
-          <div key={m} className="card" style={{ padding: '.6rem' }}>
-            <div className="small muted" style={{ marginBottom: '.3rem' }}>
+          <div key={m} className="seed-match">
+            <div className="small muted">
               {t.settings.match} {m + 1}
             </div>
             {[0, 1].map((k) => {
               const i = 2 * m + k;
               return (
-                <select key={k} value={seed.draft[i] ?? ''} onChange={(e) => setSlot(i, e.target.value)} style={{ width: '100%', marginBottom: '.3rem' }}>
+                <select key={k} value={seed.draft[i] ?? ''} onChange={(e) => setSlot(i, e.target.value)} style={{ width: '100%' }}>
                   <option value="">— {t.common.bye} —</option>
                   {state.teams.map((tm) => (
                     <option key={tm.id} value={tm.id}>
@@ -272,7 +270,7 @@ function BracketSection() {
         ))}
       </div>
       {dup && <div className="banner bad small">{t.settings.duplicateTeam}</div>}
-      <div className="row" style={{ marginTop: '.6rem' }}>
+      <div className="row">
         <button className="primary" disabled={!seed.dirty || dup} onClick={() => confirmIfResults() && act({ type: 'setSeeding', seeding: seed.draft })}>
           {t.common.save}
         </button>
@@ -285,8 +283,8 @@ function BracketSection() {
         <button onClick={() => confirmIfResults() && act({ type: 'randomDraw', animate })}>{t.settings.randomDraw}</button>
       </div>
 
-      <h4 style={{ marginTop: '1.5rem' }}>{t.settings.tabs.bracket}</h4>
-      <div className="col">
+      <h3>{t.settings.bracketOptions}</h3>
+      <div className="stack">
         <label className="check">
           <input type="checkbox" checked={opts.draft.thirdPlace} onChange={(e) => opts.setDraft({ ...opts.draft, thirdPlace: e.target.checked })} />
           {t.settings.thirdPlace}
@@ -300,14 +298,14 @@ function BracketSection() {
           {t.settings.showTopics}
         </label>
       </div>
-      <div className="form-grid" style={{ marginTop: '.8rem' }}>
+      <div className="form-grid">
         <label className="field">
           {t.settings.thirdPlaceName}
           <input value={opts.draft.thirdPlaceName} onChange={(e) => opts.setDraft({ ...opts.draft, thirdPlaceName: e.target.value })} />
         </label>
         {opts.draft.roundNames.map((n, r) => (
           <label key={r} className="field">
-            {t.settings.roundNames} – {r + 1}
+            {t.settings.roundName(r + 1)}
             <input
               value={n}
               placeholder={defaultRoundName(r, bracket.roundCount)}
@@ -337,10 +335,11 @@ function TopicsSection() {
       <label className="field">
         {t.settings.topicPool}
         <textarea rows={7} value={pool.draft} onChange={(e) => pool.setDraft(e.target.value)} />
+        <span className="hint">{t.settings.topicPoolHint}</span>
       </label>
       <SaveBar dirty={pool.dirty} onReset={pool.reset} onSave={() => act({ type: 'setTopicPool', topics: pool.draft.split('\n') })} />
 
-      <h4 style={{ marginTop: '1.5rem' }}>{t.settings.topicPerMatch}</h4>
+      <h3>{t.settings.topicPerMatch}</h3>
       {bracket.order
         .filter((m) => m.status !== 'empty')
         .map((m) => {
@@ -429,8 +428,8 @@ function StagesSection() {
           />
         </div>
       ))}
-      <div className="row" style={{ marginTop: '.6rem' }}>
-        <button onClick={() => setDraft({ ...draft, stages: [...draft.stages, { id: newId('s'), name: 'שלב חדש', durationSec: 120, owner: 'none' }] })}>
+      <div className="row">
+        <button onClick={() => setDraft({ ...draft, stages: [...draft.stages, { id: newId('s'), name: t.settings.newStage, durationSec: 120, owner: 'none' }] })}>
           {t.settings.addStage}
         </button>
         <span className="muted small num">
@@ -438,8 +437,8 @@ function StagesSection() {
         </span>
       </div>
 
-      <h4 style={{ marginTop: '1.5rem' }}>{t.admin.timer}</h4>
-      <div className="col">
+      <h3>{t.settings.timerOptions}</h3>
+      <div className="stack">
         <label className="row">
           {t.settings.warningSec}
           <input type="number" min={0} style={{ width: '5em' }} value={draft.warningSec} onChange={(e) => setDraft({ ...draft, warningSec: Number(e.target.value) || 0 })} />
@@ -489,7 +488,7 @@ function ScoringSection() {
   return (
     <>
       {liveScoring && <div className="banner small">{t.settings.scoringWarning}</div>}
-      <h4>{t.settings.parameters}</h4>
+      <h3>{t.settings.parameters}</h3>
       {draft.parameters.map((p, i) => (
         <div key={p.id} className="list-row">
           <span className="num muted">{i + 1}</span>
@@ -502,11 +501,12 @@ function ScoringSection() {
           />
         </div>
       ))}
-      <button style={{ marginTop: '.6rem' }} onClick={() => setDraft({ ...draft, parameters: [...draft.parameters, { id: newId('p'), name: 'פרמטר חדש' }] })}>
+      <button style={{ alignSelf: 'flex-start' }} onClick={() => setDraft({ ...draft, parameters: [...draft.parameters, { id: newId('p'), name: t.settings.newParam }] })}>
         {t.settings.addParam}
       </button>
 
-      <div className="form-grid" style={{ marginTop: '1.2rem' }}>
+      <h3>{t.settings.scoreRange}</h3>
+      <div className="form-grid">
         <label className="field">
           {t.settings.scoreMin}
           <input type="number" value={draft.scoreMin} onChange={(e) => setDraft({ ...draft, scoreMin: Number(e.target.value) })} />
@@ -517,8 +517,8 @@ function ScoringSection() {
         </label>
       </div>
 
-      <h4 style={{ marginTop: '1.2rem' }}>{t.settings.winnerRule}</h4>
-      <div className="col">
+      <h3>{t.settings.winnerRule}</h3>
+      <div className="stack">
         {(['total', 'average', 'majority'] as WinnerRule[]).map((r) => (
           <label key={r} className="check">
             <input type="radio" name="rule" checked={draft.winnerRule === r} onChange={() => setDraft({ ...draft, winnerRule: r })} />
@@ -537,11 +537,15 @@ function JudgesSection() {
   return (
     <>
       <JudgeLinkBox />
-      <div className="row" style={{ margin: '.8rem 0 1.2rem' }}>
-        <button className="danger" onClick={() => confirm(t.settings.confirmRegenerate) && act({ type: 'regenerateJudgeToken' })}>
-          {t.settings.regenerateLink}
-        </button>
+      <div className="stack tight">
+        <div>
+          <button className="danger" onClick={() => confirm(t.settings.confirmRegenerate) && act({ type: 'regenerateJudgeToken' })}>
+            {t.settings.regenerateLink}
+          </button>
+        </div>
+        <span className="hint">{t.settings.regenerateHint}</span>
       </div>
+      <h3>{t.settings.connectedJudges}</h3>
       <JudgesList />
     </>
   );
@@ -572,9 +576,14 @@ function DataSection() {
       if (fileRef.current) fileRef.current.value = '';
     }
   };
+  const pick = (m: 'full' | 'settings') => {
+    setMode(m);
+    setTimeout(() => fileRef.current?.click());
+  };
 
   return (
-    <div className="col" style={{ gap: '1rem' }}>
+    <>
+      <h3>{t.settings.exportTitle}</h3>
       <div className="row">
         <a className="btn" href="/api/admin/export">
           {t.settings.exportJson}
@@ -583,40 +592,30 @@ function DataSection() {
           {t.settings.exportCsv}
         </a>
       </div>
-      <div className="row">
-        <button
-          onClick={() => {
-            setMode('full');
-            setTimeout(() => fileRef.current?.click());
-          }}
-        >
-          {t.settings.importFull}
-        </button>
-        <button
-          onClick={() => {
-            setMode('settings');
-            setTimeout(() => fileRef.current?.click());
-          }}
-        >
-          {t.settings.importSettings}
-        </button>
-        <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && onImport(e.target.files[0])} />
+      <h3>{t.settings.importTitle}</h3>
+      <div className="stack tight">
+        <div className="row">
+          <button onClick={() => pick('full')}>{t.settings.importFull}</button>
+          <button onClick={() => pick('settings')}>{t.settings.importSettings}</button>
+          <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && onImport(e.target.files[0])} />
+        </div>
+        <span className="hint">{t.settings.importNote}</span>
       </div>
-      <p className="small muted" style={{ margin: 0 }}>
-        {t.settings.importNote}
-      </p>
-      <hr style={{ borderColor: 'var(--line)', width: '100%' }} />
-      <div className="row">
-        <button className="danger" onClick={() => confirm(t.settings.confirmReset) && act({ type: 'resetResults' })}>
-          {t.settings.resetResults}
-        </button>
-        <button className="danger" onClick={() => confirm(t.settings.confirmNewEvent) && act({ type: 'newEvent' })}>
-          {t.settings.newEvent}
-        </button>
+      <h3>{t.settings.dangerTitle}</h3>
+      <div className="stack tight">
+        <div className="row">
+          <button className="danger" onClick={() => confirm(t.settings.confirmReset) && act({ type: 'resetResults' })}>
+            {t.settings.resetResults}
+          </button>
+          <button className="danger" onClick={() => confirm(t.settings.confirmNewEvent) && act({ type: 'newEvent' })}>
+            {t.settings.newEvent}
+          </button>
+        </div>
+        <span className="hint">{t.settings.dangerNote}</span>
       </div>
-      <p className="small muted">
+      <p className="hint">
         {t.settings.storage}: {snap.storeKind === 'redis' ? t.settings.storageRedis : t.settings.storageFile}
       </p>
-    </div>
+    </>
   );
 }

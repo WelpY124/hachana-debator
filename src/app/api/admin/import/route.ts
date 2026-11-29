@@ -40,5 +40,6 @@ export async function POST(req: NextRequest) {
       ballots: body.data.ballots && typeof body.data.ballots === 'object' ? body.data.ballots : {},
     });
   }
+  await store.clearHistory();
   return json(await adminSnapshot());
 }

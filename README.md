@@ -4,9 +4,9 @@ A live operations website for a bracket-style debate tournament. It has three vi
 
 | Page | Who uses it | What it does |
 |---|---|---|
-| `/admin` | The person running the event (password protected) | **Control panel** (default): pick the debate, topic and sides (coin flip), timer (start / pause / ±time / restart / jump to stage), live judge scores, confirm the winner, and control what the projector shows (scenes, winner reveal, bracket animation) with a live preview. **Settings**: event & branding, teams, seeding & bracket, topics, stages & timer, scoring parameters & winner rule, judges, data (export / import / reset). |
-| `/judge/<secret>` | Judges, on their phones | Type a name once, then automatically see the current debate, the topic, a small timer, and score inputs for each team and parameter. Scores are sent with a button and can be re-sent until the admin closes scoring. |
-| `/screen` | Audience projector (16:9) | Admin-switched scenes: holding/logo, bracket (with draw & advance animations), live debate (topic, teams, big timer, stage strip, buzzer), and the winner announcement. |
+| `/admin` | The person running the event (password protected) | **Run event** (default): a guided flow per debate: Choose → Prepare (topic, sides, coin flip) → Live (timer, stages) → Scoring (judge progress, pick or override the winner) → Result (reveal on screen, bracket animation, next debate). The projector follows the flow automatically and has a manual override with a live preview. An **Undo** button reverts recent actions. **Settings**: event & branding, teams, seeding & bracket, topics, stages & timer, scoring parameters & winner rule, judges, data (export / import / reset). |
+| `/judge/<secret>` | Judges, on their phones | Type a name once, then automatically see the current debate. Score one team at a time with big number buttons, review a summary, and send. Scores can be updated until the admin closes scoring. A slim bar shows the stage and time left, and the screen stays awake. |
+| `/screen` | Audience projector (16:9) | Scenes: holding/logo, bracket (with draw & advance animations), live debate (stage name, speaking team, clock, stage progress, buzzer), and the winner announcement. |
 
 The UI is Hebrew (RTL). All text is in `src/lib/strings.ts`, so another language can be added later.
 
