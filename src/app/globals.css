@@ -242,6 +242,8 @@ table.grid .total { font-weight: 700; }
 .secret-box .check { align-items: flex-start; }
 .secret-box .check input { margin-top: .2rem; }
 .topic-line { overflow-wrap: anywhere; }
+.side-pick select { max-width: 260px; }
+@media (max-width: 700px) { .side-pick { flex: 1 1 100%; } .side-pick select { flex: 1; max-width: none; } }
 .step { display: flex; flex-direction: column; gap: 1.25rem; }
 .step-foot { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; padding-top: 1rem; border-top: 1px solid var(--border); }
 .step-foot .hint { flex: 1 1 200px; }

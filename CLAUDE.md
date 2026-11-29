@@ -46,6 +46,10 @@ Before committing, always run `npm run typecheck && npm test && npm run build`.
   - `toPublic()` blanks hidden topics, and removes them from `topicPool`, so they never reach the projector or the judges' payloads.
   - `revealTopic` marks the topic revealed and fires a `reveal` flash, which plays the question-mark → topic animation on the projector.
   - Drawing a topic from the pool also counts as revealing it. `newEvent` re-hides secret topics.
+- **Sides decided in advance.** `MatchMeta.forSlot` ('A' | 'B') says which bracket slot argues FOR before the teams are known; 'A' is the winner of `srcA`, or the loser for the third-place match.
+  - `sidesOf()` priority: a `forTeamId` that matches a current participant (set by swap or coin flip) → `forSlot` → team A.
+  - Settings → Topics labels unknown slots with `slotName()` ("מנצחת רבע גמר · דיון 1").
+- **Time's-up sound** (`playBuzzer` in `client.ts`) is a soft rising bell chime (sine partials, C5-E5-G5-C6). The user found the old square-wave buzzer harsh, so keep it gentle.
 - **Planned debate order.** `settings.matchOrder` is a list of match ids.
   - `plannedOrder()` / `nextPlayableMatch(bracket, matchOrder)` sort by it; a match is skipped until both its teams are known.
   - The admin can still pick any ready debate during the event.

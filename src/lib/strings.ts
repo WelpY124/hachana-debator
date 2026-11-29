@@ -297,6 +297,9 @@ export const he = {
     orderPlayed: 'הסתיים',
     orderWaiting: 'ממתין לתוצאות',
     forSide: 'בעד:',
+    winnerOf: (label: string) => `מנצחת ${label}`,
+    loserOf: (label: string) => `מפסידת ${label}`,
+    sidesHint: 'אפשר לקבוע מראש מי בעד גם בדיונים שהקבוצות בהם עוד לא ידועות. הטלת מטבע או החלפת צדדים בזמן האירוע גוברות על הבחירה כאן.',
 
     stageName: 'שם השלב',
     duration: 'משך (דקות:שניות)',

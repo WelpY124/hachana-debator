@@ -182,3 +182,23 @@ describe('planned order and secret topics', () => {
     expect(s.live.flash?.type).toBe('reveal');
   });
 });
+
+describe('sides planned before teams are known', () => {
+  it('forSlot B makes the winner of the second source debate argue FOR', async () => {
+    const { sidesOf, slotName } = await import('@/lib/bracket');
+    let s = stateWith(8);
+    s = applyAction(s, { type: 'setAllMeta', meta: { r1m0: { forSlot: 'B' } } }, 0).state;
+    const names = { winnerOf: (l: string) => `W(${l})`, loserOf: (l: string) => `L(${l})`, bye: 'bye' };
+    const before = buildBracket(s);
+    expect(slotName(s, before, before.byId['r1m0'], 'B', names)).toBe('W(רבע גמר · דיון 2)');
+    for (const id of ['r0m0', 'r0m1']) {
+      const m = buildBracket(s).byId[id];
+      s = applyAction(s, { type: 'confirmWinner', matchId: id, winnerId: m.teamA!, decidedBy: 'admin' }, 1).state;
+    }
+    const semi = buildBracket(s).byId['r1m0'];
+    expect(sidesOf(s, semi)).toEqual([semi.teamB, semi.teamA]);
+    // A swap during the event (forTeamId) still wins over the plan
+    s = applyAction(s, { type: 'setMatchMeta', matchId: 'r1m0', meta: { forTeamId: semi.teamA } }, 2).state;
+    expect(sidesOf(s, buildBracket(s).byId['r1m0'])[0]).toBe(semi.teamA);
+  });
+});

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { MatchMeta, Param, Stage, StageOwner, Team, WinnerRule } from '@/lib/types';
-import { bracketSize, defaultRoundName, matchLabel, plannedOrder } from '@/lib/bracket';
+import { bracketSize, defaultRoundName, matchLabel, plannedOrder, sidesOf, slotName, type MatchView } from '@/lib/bracket';
 import { TEAM_COLORS } from '@/lib/defaults';
 import { playBuzzer, unlockAudio } from '@/lib/client';
 import { newId } from '@/lib/util';
@@ -325,14 +325,31 @@ function TopicsSection() {
   const { snap, bracket, act } = useAdmin();
   const { state } = snap;
   const pool = useDraft(state.topicPool.join('\n'));
-  const metaSource: Record<string, MatchMeta> = Object.fromEntries(
-    bracket.order.map((m) => [
-      m.id,
-      { topic: state.matchMeta[m.id]?.topic ?? '', forTeamId: state.matchMeta[m.id]?.forTeamId ?? null, secret: !!state.matchMeta[m.id]?.secret },
-    ]),
+
+  // Which slot currently argues FOR (works before the teams are known, via forSlot).
+  const currentSlot = (m: MatchView): 'A' | 'B' => {
+    const mm = state.matchMeta[m.id];
+    if (m.teamA && m.teamB) return sidesOf(state, m)[0] === m.teamB ? 'B' : 'A';
+    return mm?.forSlot ?? 'A';
+  };
+  type Row = { topic: string; secret: boolean; forSlot: 'A' | 'B' };
+  const source: Record<string, Row> = Object.fromEntries(
+    bracket.order.map((m) => [m.id, { topic: state.matchMeta[m.id]?.topic ?? '', secret: !!state.matchMeta[m.id]?.secret, forSlot: currentSlot(m) }]),
   );
-  const meta = useDraft(metaSource);
-  const setMeta = (id: string, patch: Partial<MatchMeta>) => meta.setDraft({ ...meta.draft, [id]: { ...meta.draft[id], ...patch } });
+  const meta = useDraft(source);
+  const setRow = (id: string, patch: Partial<Row>) => meta.setDraft({ ...meta.draft, [id]: { ...meta.draft[id], ...patch } });
+  const names = { winnerOf: t.settings.winnerOf, loserOf: t.settings.loserOf, bye: t.common.bye };
+
+  const save = () => {
+    const out: Record<string, Partial<MatchMeta>> = {};
+    for (const [id, row] of Object.entries(meta.draft)) {
+      const patch: Partial<MatchMeta> = { topic: row.topic, secret: row.secret, forSlot: row.forSlot };
+      // A changed side choice here replaces any earlier swap / coin flip for that debate.
+      if (row.forSlot !== source[id]?.forSlot) patch.forTeamId = null;
+      out[id] = patch;
+    }
+    return act({ type: 'setAllMeta', meta: out });
+  };
 
   return (
     <>
@@ -344,18 +361,19 @@ function TopicsSection() {
       <SaveBar dirty={pool.dirty} onReset={pool.reset} onSave={() => act({ type: 'setTopicPool', topics: pool.draft.split('\n') })} />
 
       <h3>{t.settings.topicPerMatch}</h3>
+      <p className="hint">{t.settings.sidesHint}</p>
       {bracket.order
         .filter((m) => m.status !== 'empty')
         .map((m) => {
-          const a = state.teams.find((x) => x.id === m.teamA);
-          const b = state.teams.find((x) => x.id === m.teamB);
-          const d = meta.draft[m.id] ?? { topic: '', forTeamId: null };
+          const d = meta.draft[m.id] ?? { topic: '', secret: false, forSlot: 'A' as const };
+          const nameA = slotName(state, bracket, m, 'A', names);
+          const nameB = slotName(state, bracket, m, 'B', names);
           return (
-            <div key={m.id} className="list-row">
+            <div key={m.id} className="list-row topic-row">
               <div style={{ minWidth: 170 }}>
                 <div style={{ fontWeight: 600 }}>{matchLabel(state, bracket, m)}</div>
                 <div className="small muted">
-                  {a?.name ?? t.common.tbd} {t.common.vs} {b?.name ?? (m.status === 'bye' ? t.common.bye : t.common.tbd)}
+                  {nameA} {t.common.vs} {nameB}
                 </div>
               </div>
               <textarea
@@ -363,26 +381,26 @@ function TopicsSection() {
                 rows={1}
                 value={d.topic}
                 placeholder={t.admin.topicPlaceholder}
-                onChange={(e) => setMeta(m.id, { topic: e.target.value })}
+                onChange={(e) => setRow(m.id, { topic: e.target.value })}
                 style={{ minWidth: 200, width: 'auto' }}
               />
               <label className="check small">
-                <input type="checkbox" checked={!!d.secret} onChange={(e) => setMeta(m.id, { secret: e.target.checked })} />
+                <input type="checkbox" checked={d.secret} onChange={(e) => setRow(m.id, { secret: e.target.checked })} />
                 {t.settings.secret}
               </label>
-              {a && b && (
-                <label className="row small muted nowrap">
+              {m.status !== 'bye' && (
+                <label className="row small muted nowrap side-pick">
                   {t.settings.forSide}
-                  <select value={d.forTeamId ?? ''} onChange={(e) => setMeta(m.id, { forTeamId: e.target.value || null })}>
-                    <option value="">{a.name}</option>
-                    <option value={b.id}>{b.name}</option>
+                  <select value={d.forSlot} onChange={(e) => setRow(m.id, { forSlot: e.target.value as 'A' | 'B' })}>
+                    <option value="A">{nameA}</option>
+                    <option value="B">{nameB}</option>
                   </select>
                 </label>
               )}
             </div>
           );
         })}
-      <SaveBar dirty={meta.dirty} onReset={meta.reset} onSave={() => act({ type: 'setAllMeta', meta: meta.draft })} />
+      <SaveBar dirty={meta.dirty} onReset={meta.reset} onSave={save} />
     </>
   );
 }

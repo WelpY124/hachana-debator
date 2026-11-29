@@ -139,26 +139,46 @@ export function unlockAudio(): boolean {
 
 export const audioReady = () => !!ctx && ctx.state === 'running';
 
+/**
+ * Soft "time's up" chime: three rising bell-like notes (C5 → E5 → G5) and a held C6.
+ * Sine tones with a gentle attack and long natural decay, plus a quiet upper partial
+ * for a bell colour, so it's clearly audible in a hall without being harsh.
+ */
 export function playBuzzer() {
   if (!unlockAudio() || !ctx) return;
   const c = ctx;
-  const t = c.currentTime;
-  const gain = c.createGain();
-  gain.connect(c.destination);
-  gain.gain.setValueAtTime(0.0001, t);
-  [0, 0.45].forEach((offset) => {
-    gain.gain.exponentialRampToValueAtTime(0.35, t + offset + 0.02);
-    gain.gain.setValueAtTime(0.35, t + offset + 0.32);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + offset + 0.38);
-    for (const f of [220, 277]) {
+  const t0 = c.currentTime + 0.02;
+  const master = c.createGain();
+  master.gain.value = 0.9;
+  const comp = c.createDynamicsCompressor();
+  master.connect(comp);
+  comp.connect(c.destination);
+
+  const bell = (freq: number, at: number, dur: number, level: number) => {
+    const partials: [number, number][] = [
+      [1, 1],
+      [2, 0.25],
+      [3.01, 0.08],
+    ];
+    for (const [mult, amp] of partials) {
       const o = c.createOscillator();
-      o.type = 'square';
-      o.frequency.value = f;
-      o.connect(gain);
-      o.start(t + offset);
-      o.stop(t + offset + 0.4);
+      o.type = 'sine';
+      o.frequency.value = freq * mult;
+      const g = c.createGain();
+      const peak = level * amp;
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.linearRampToValueAtTime(peak, at + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur / mult ** 0.5);
+      o.connect(g);
+      g.connect(master);
+      o.start(at);
+      o.stop(at + dur + 0.05);
     }
-  });
+  };
+  bell(523.25, t0, 1.1, 0.32);
+  bell(659.25, t0 + 0.18, 1.1, 0.32);
+  bell(783.99, t0 + 0.36, 1.2, 0.32);
+  bell(1046.5, t0 + 0.6, 2.0, 0.28);
 }
 
 /** Plays the buzzer once when the running timer crosses zero. */
