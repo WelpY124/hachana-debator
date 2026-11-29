@@ -163,7 +163,8 @@ export function applyAction(prev: EventState, action: AdminAction, now: number):
     }
     case 'selectMatch': {
       const fresh = defaultLive(state.settings.stages[0]?.durationSec ?? 0);
-      state.live = { ...fresh, matchId: action.matchId, scene: live.scene === 'winner' ? 'bracket' : live.scene };
+      // The projector follows the flow: choosing a debate shows its "team vs team" slide.
+      state.live = { ...fresh, matchId: action.matchId, scene: action.matchId ? 'debate' : live.scene === 'winner' ? 'bracket' : live.scene };
       break;
     }
     case 'startDebate': {

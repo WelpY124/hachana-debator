@@ -93,6 +93,7 @@ export const he = {
     topicDraw: 'הגרלת נושא',
     noMatch: 'ממתינים לדיון הבא',
     champ: 'אלופה',
+    bracketTitle: 'עץ הטורניר',
   },
 
   judge: {
@@ -109,6 +110,7 @@ export const he = {
     waitingBody: 'המסך יתעדכן לבד כשהדיון יתחיל.',
     setupBody: 'אפשר להתחיל למלא. השליחה תיפתח עם תחילת הדיון.',
     total: 'סה״כ',
+    scoringFor: 'מנקדים עכשיו את',
     filled: (n: number, of: number) => `${n} מתוך ${of}`,
     continueTo: (team: string) => `לקבוצה הבאה: ${team}`,
     review: 'סיכום ושליחה',

@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import type { PublicState, Team } from '@/lib/types';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import type { PublicState, Scene, Team } from '@/lib/types';
 import { buildBracket, matchLabel, sidesOf, type Bracket, type MatchView } from '@/lib/bracket';
 import { audioReady, unlockAudio, useBuzzer, useNow, usePoll } from '@/lib/client';
 import { formatClock } from '@/lib/util';
 import { t } from '@/lib/strings';
 import BracketView from '../BracketView';
-import { onColor, ownerLabel, teamOf, timerInfo } from '../shared';
+import { deepen, onColor, ownerLabel, teamOf, timerInfo } from '../shared';
 
 interface StateResponse {
   rev: number;
@@ -15,6 +15,9 @@ interface StateResponse {
   unchanged?: boolean;
   state?: PublicState;
 }
+
+const NEUTRAL_SLIDE = '#1a2030';
+const BRACKET_SLIDE = '#111726';
 
 export default function ScreenApp({ embedded = false }: { embedded?: boolean }) {
   const { data, online } = usePoll<StateResponse>((rev) => `/api/state${rev !== null ? `?rev=${rev}` : ''}`, {
@@ -39,30 +42,27 @@ export default function ScreenApp({ embedded = false }: { embedded?: boolean }) 
   const live = state.live;
   const match = live.matchId ? bracket.byId[live.matchId] : null;
 
-  let scene: React.ReactNode;
-  switch (live.scene) {
-    case 'bracket':
-      scene = <BracketScene state={state} bracket={bracket} now={now} />;
-      break;
-    case 'debate':
-      scene =
-        match && match.teamA && match.teamB ? (
+  const render = (scene: Scene) => {
+    switch (scene) {
+      case 'bracket':
+        return <BracketScene state={state} bracket={bracket} now={now} />;
+      case 'debate':
+        return match && match.teamA && match.teamB ? (
           <DebateScene state={state} bracket={bracket} match={match} now={now} buzz={!embedded} />
         ) : (
           <HoldingScene state={state} bracket={bracket} />
         );
-      break;
-    case 'winner':
-      scene = <WinnerScene state={state} bracket={bracket} />;
-      break;
-    default:
-      scene = <HoldingScene state={state} bracket={bracket} />;
-  }
+      case 'winner':
+        return <WinnerScene state={state} bracket={bracket} />;
+      default:
+        return <HoldingScene state={state} bracket={bracket} />;
+    }
+  };
 
   const needsSound = state.settings.buzzerScreen && !soundOn;
   return (
     <div className="screen" style={vars}>
-      <div key={live.scene}>{scene}</div>
+      <SlideStage scene={live.scene} render={render} />
       <FlashOverlay state={state} bracket={bracket} now={now} />
       {!online && !embedded && <div className="screen-offline banner bad">{t.common.offline}</div>}
       {!embedded && (
@@ -88,53 +88,114 @@ export default function ScreenApp({ embedded = false }: { embedded?: boolean }) 
   );
 }
 
-function TopBar({ state, right }: { state: PublicState; right?: string }) {
+/** Presentation-style transition: the new slide pushes in, the old one slides out. */
+function SlideStage({ scene, render }: { scene: Scene; render: (s: Scene) => React.ReactNode }) {
+  const [leaving, setLeaving] = useState<Scene | null>(null);
+  const prev = useRef(scene);
+  useEffect(() => {
+    if (prev.current === scene) return;
+    setLeaving(prev.current);
+    prev.current = scene;
+    const id = setTimeout(() => setLeaving(null), 900);
+    return () => clearTimeout(id);
+  }, [scene]);
   return (
-    <div className="sc-top">
-      {state.settings.logoUrl && <img className="logo" src={state.settings.logoUrl} alt="" />}
-      <div className="event">{state.settings.eventName}</div>
-      {right && <div className="round">{right}</div>}
+    <>
+      {leaving && (
+        <div className="slide-layer leave" key={`leave-${leaving}`}>
+          {render(leaving)}
+        </div>
+      )}
+      <div className={`slide-layer${leaving ? ' enter' : ''}`} key={`cur-${scene}`}>
+        {render(scene)}
+      </div>
+    </>
+  );
+}
+
+function Slide({ bg, className = '', children, deco = true }: { bg: string; className?: string; children: React.ReactNode; deco?: boolean }) {
+  return (
+    <div className={`slide ${className}`} style={{ '--slide': bg } as CSSProperties}>
+      {deco && (
+        <div className="deco" aria-hidden>
+          <i className="d1" />
+          <i className="d2" />
+          <i className="d3" />
+        </div>
+      )}
+      {children}
     </div>
   );
 }
 
+function SlideHead({ state, right }: { state: PublicState; right?: React.ReactNode }) {
+  return (
+    <header className="s-head">
+      {state.settings.logoUrl && <img className="s-logo" src={state.settings.logoUrl} alt="" />}
+      <span className="s-event">{state.settings.eventName}</span>
+      <span className="spacer" />
+      {right}
+    </header>
+  );
+}
+
+function TeamPill({ team, active, side, settings }: { team: Team | null; active?: boolean; side?: 'for' | 'against'; settings?: PublicState['settings'] }) {
+  return (
+    <span className={`tpill${active ? ' on' : ''}`} style={{ '--team': team?.color ?? '#888' } as CSSProperties}>
+      <i />
+      <b>{team?.name ?? t.common.tbd}</b>
+      {side && settings && <small>{side === 'for' ? settings.forLabel : settings.againstLabel}</small>}
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------- Holding
 function HoldingScene({ state, bracket }: { state: PublicState; bracket: Bracket }) {
   const m = state.live.matchId ? bracket.byId[state.live.matchId] : null;
   const [forId, againstId] = m ? sidesOf(state, m) : [null, null];
   const a = teamOf(state, forId);
   const b = teamOf(state, againstId);
   return (
-    <div className="scene holding">
-      {state.settings.logoUrl && <img className="logo" src={state.settings.logoUrl} alt="" />}
-      <h1>{state.settings.eventName}</h1>
-      {state.settings.subtitle && <div className="sub">{state.settings.subtitle}</div>}
-      {m && a && b && !state.results[m.id] && (
-        <div className="next">
-          <div className="lbl">
-            {t.screen.nextUp} · {matchLabel(state, bracket, m)}
+    <Slide bg={deepen(state.settings.accentColor)} className="s-holding">
+      <div className="s-center">
+        {state.settings.logoUrl && (
+          <div className="logo-card">
+            <img src={state.settings.logoUrl} alt="" />
           </div>
-          <div className="teams">
-            <span>{a.name}</span>
-            <span className="vs">{t.common.vs}</span>
-            <span>{b.name}</span>
+        )}
+        <h1 className="s-title">{state.settings.eventName}</h1>
+        {state.settings.subtitle && <div className="s-sub">{state.settings.subtitle}</div>}
+        {m && a && b && !state.results[m.id] && (
+          <div className="s-next">
+            <div className="kicker">
+              {t.screen.nextUp} · {matchLabel(state, bracket, m)}
+            </div>
+            <div className="row nowrap" style={{ gap: '1.2em', justifyContent: 'center' }}>
+              <TeamPill team={a} />
+              <span className="vs">{t.common.vs}</span>
+              <TeamPill team={b} />
+            </div>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </Slide>
   );
 }
 
+// ---------------------------------------------------------------- Bracket
 function BracketScene({ state, bracket, now }: { state: PublicState; bracket: Bracket; now: number }) {
   return (
-    <div className="scene">
-      <TopBar state={state} />
+    <Slide bg={BRACKET_SLIDE} className="s-bracket" deco={false}>
+      <SlideHead state={state} />
+      <h2 className="s-h2">{t.screen.bracketTitle}</h2>
       <div className="screen-bracket">
         <BracketView state={state} bracket={bracket} now={now} liveMatchId={state.live.matchId} animate />
       </div>
-    </div>
+    </Slide>
   );
 }
 
+// ---------------------------------------------------------------- Live debate
 function DebateScene({
   state,
   bracket,
@@ -155,98 +216,117 @@ function DebateScene({
   const ti = timerInfo(live, settings, now);
   useBuzzer(ti.key, ti.remaining, ti.running, buzz && settings.buzzerScreen && live.phase === 'running');
   const topic = state.matchMeta[match.id]?.topic;
-  const pct = ti.duration > 0 ? Math.max(0, Math.min(100, (ti.remaining / ti.duration) * 100)) : 0;
-  const running = live.phase === 'running';
+  const label = matchLabel(state, bracket, match);
   const ended = live.phase === 'ended' || !!state.results[match.id];
-  const speaker: Team | null = ti.owner === 'for' ? forTeam : ti.owner === 'against' ? againstTeam : null;
-  const isActive = (side: 'for' | 'against') => running && (ti.owner === side || ti.owner === 'both');
-  const nextStage = settings.stages[live.stageIndex + 1];
+  const running = live.phase === 'running' && !ended;
 
-  const teamChip = (team: Team | null, side: 'for' | 'against') => (
-    <div
-      className={`dz-team${isActive(side) ? ' active' : ''}${!running || ti.owner === 'none' ? ' neutral' : ''}`}
-      style={{ '--team': team?.color ?? '#666' } as CSSProperties}
-    >
-      <span className="sw" />
-      <span className="tn">{team?.name}</span>
-      <span className="tl">{side === 'for' ? settings.forLabel : settings.againstLabel}</span>
-    </div>
-  );
-
-  let main: React.ReactNode;
-  if (ended) {
-    main = (
-      <div>
-        <div className="dz-ended">{t.screen.debateEnded}</div>
-        {live.scoringOpen && <div className="dz-ended-sub">{t.screen.judgesScoring}</div>}
+  // Before the debate: split slide in both team colours.
+  if (!running && !ended) {
+    return (
+      <div className="slide s-versus">
+        <div className="half" style={{ '--slide': deepen(forTeam?.color) } as CSSProperties}>
+          <span className="side">{settings.forLabel}</span>
+          <span className="name">{forTeam?.name}</span>
+        </div>
+        <div className="half" style={{ '--slide': deepen(againstTeam?.color) } as CSSProperties}>
+          <span className="side">{settings.againstLabel}</span>
+          <span className="name">{againstTeam?.name}</span>
+        </div>
+        <div className="vs-badge">{t.common.vs}</div>
+        <div className="vs-top">
+          <div className="kicker">{label}</div>
+          {topic && <div className="vs-topic">{topic}</div>}
+        </div>
+        <div className="vs-bottom">{t.screen.startingSoon}</div>
       </div>
-    );
-  } else if (!running) {
-    main = (
-      <div>
-        <div className="dz-stage">{t.screen.startingSoon}</div>
-        <div className="dz-speaker">
-          <span>{forTeam?.name}</span>
-          <span className="side">{t.common.vs}</span>
-          <span>{againstTeam?.name}</span>
-        </div>
-      </div>
-    );
-  } else {
-    main = (
-      <>
-        <div>
-          <div className="dz-stage">{ti.stageName}</div>
-          {ti.owner !== 'none' && (
-            <div className="dz-speaker" style={{ '--team': speaker?.color ?? 'var(--accent)' } as CSSProperties}>
-              <span className="bar-mark" />
-              <span>{speaker ? speaker.name : t.owner.both}</span>
-              {speaker && <span className="side">{ti.owner === 'for' ? settings.forLabel : settings.againstLabel}</span>}
-            </div>
-          )}
-        </div>
-        <div className={`dz-clock ${ti.level}`}>
-          <div className="clock num ltr">{formatClock(ti.remaining)}</div>
-          <div className={`bar ${ti.level}`}>
-            <div style={{ width: `${pct}%` }} />
-          </div>
-          <div className="state">{ti.level === 'over' ? t.stage.timeUp : !ti.running ? t.stage.paused : ''}</div>
-        </div>
-      </>
     );
   }
 
+  const speaker: Team | null = ti.owner === 'for' ? forTeam : ti.owner === 'against' ? againstTeam : null;
+  const bg = ended
+    ? deepen(settings.accentColor)
+    : speaker
+      ? deepen(speaker.color)
+      : ti.owner === 'both'
+        ? deepen(settings.accentColor)
+        : NEUTRAL_SLIDE;
+  const pct = ti.duration > 0 ? Math.max(0, Math.min(100, (ti.remaining / ti.duration) * 100)) : 0;
+  const nextStage = settings.stages[live.stageIndex + 1];
+  const isActive = (side: 'for' | 'against') => running && (ti.owner === side || ti.owner === 'both');
+
   return (
-    <div className="scene">
-      <TopBar state={state} right={matchLabel(state, bracket, match)} />
-      {topic && <div className="dz-topic">{topic}</div>}
-      <div className="dz-main">{main}</div>
-      <div className="dz-teams">
-        {teamChip(forTeam, 'for')}
-        {teamChip(againstTeam, 'against')}
-      </div>
-      <div className="dz-progress">
-        <div className="dz-steps">
-          {settings.stages.map((s, i) => (
-            <i key={s.id} className={ended || i < live.stageIndex ? 'done' : running && i === live.stageIndex ? 'cur' : ''} />
-          ))}
-        </div>
-        {running && (
-          <div className="dz-next">
-            {nextStage ? (
-              <>
-                {t.stage.next}: <b>{nextStage.name}</b> · {ownerLabel(nextStage.owner, settings, forTeam, againstTeam)}
-              </>
-            ) : (
-              t.stage.lastStage
+    <Slide bg={bg} className="s-debate">
+      <SlideHead state={state} right={<span className="s-round">{label}</span>} />
+      {topic && <div className="s-topic">{topic}</div>}
+
+      {ended ? (
+        <div className="s-main">
+          <div className="s-stage-block">
+            <div className="s-stage">{t.screen.debateEnded}</div>
+            {live.scoringOpen && (
+              <div className="s-speaker">
+                {t.screen.judgesScoring}
+                <span className="dots">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </div>
             )}
           </div>
-        )}
-      </div>
-    </div>
+        </div>
+      ) : (
+        <div className="s-main">
+          <div className="s-stage-block" key={`stage-${live.stageIndex}`}>
+            <div className="kicker">{t.stage.of(live.stageIndex + 1, settings.stages.length)}</div>
+            <div className="s-stage">{ti.stageName}</div>
+            {ti.owner !== 'none' && (
+              <div className="s-speaker">
+                <span className="mic">{t.stage.speaking}</span>
+                {speaker ? speaker.name : t.owner.both}
+                {speaker && <span className="side">{ti.owner === 'for' ? settings.forLabel : settings.againstLabel}</span>}
+              </div>
+            )}
+          </div>
+          <div className={`s-clock ${ti.level}${ti.running ? '' : ' paused'}`}>
+            <div className="clock num ltr">{formatClock(ti.remaining)}</div>
+            <div className="cbar">
+              <div style={{ width: `${pct}%` }} />
+            </div>
+            <div className="cstate">{ti.level === 'over' ? t.stage.timeUp : !ti.running ? t.stage.paused : ' '}</div>
+          </div>
+        </div>
+      )}
+
+      <footer className="s-foot">
+        <div className="s-teams">
+          <TeamPill team={forTeam} side="for" settings={settings} active={isActive('for')} />
+          <TeamPill team={againstTeam} side="against" settings={settings} active={isActive('against')} />
+        </div>
+        <div className="s-progress">
+          <div className="steps">
+            {settings.stages.map((s, i) => (
+              <i key={s.id} className={ended || i < live.stageIndex ? 'done' : running && i === live.stageIndex ? 'cur' : ''} />
+            ))}
+          </div>
+          {running && (
+            <div className="next">
+              {nextStage ? (
+                <>
+                  {t.stage.next}: <b>{nextStage.name}</b> · {ownerLabel(nextStage.owner, settings, forTeam, againstTeam)}
+                </>
+              ) : (
+                t.stage.lastStage
+              )}
+            </div>
+          )}
+        </div>
+      </footer>
+    </Slide>
   );
 }
 
+// ---------------------------------------------------------------- Winner
 function WinnerScene({ state, bracket }: { state: PublicState; bracket: Bracket }) {
   const id = state.live.revealMatchId;
   const m = id ? bracket.byId[id] : null;
@@ -254,12 +334,19 @@ function WinnerScene({ state, bracket }: { state: PublicState; bracket: Bracket 
   if (!m || !winner) return <HoldingScene state={state} bracket={bracket} />;
   const isFinal = m.kind === 'main' && m.round === bracket.roundCount - 1;
   return (
-    <div className="scene winner-scene" style={{ '--team': winner.color } as CSSProperties}>
-      <div className="label">{isFinal ? t.screen.champion : `${t.screen.winnerOf} · ${matchLabel(state, bracket, m)}`}</div>
-      <div className="wbar" />
-      <div className="wname">{winner.name}</div>
-      {state.matchMeta[m.id]?.topic && <div className="topic">{state.matchMeta[m.id].topic}</div>}
-    </div>
+    <Slide bg={deepen(winner.color)} className={`s-winner${isFinal ? ' final' : ''}`}>
+      <div className="rings" aria-hidden>
+        <i />
+        <i />
+        <i />
+      </div>
+      <SlideHead state={state} right={<span className="s-round">{matchLabel(state, bracket, m)}</span>} />
+      <div className="s-center">
+        <div className="w-label">{isFinal ? t.screen.champion : t.screen.winnerOf}</div>
+        <div className="w-name">{winner.name}</div>
+        {state.matchMeta[m.id]?.topic && <div className="w-topic">{state.matchMeta[m.id].topic}</div>}
+      </div>
+    </Slide>
   );
 }
 
@@ -282,8 +369,8 @@ function CoinOverlay({ state, bracket }: { state: PublicState; bracket: Bracket 
   if (!a || !b || !winner) return null;
   const turns = winner.id === a.id ? 1800 : 1980;
   return (
-    <div className="overlay">
-      <h2>{t.screen.coinFlip}</h2>
+    <div className="overlay slide" style={{ '--slide': deepen(state.settings.accentColor) } as CSSProperties}>
+      <div className="kicker big">{t.screen.coinFlip}</div>
       <div className="coin-wrap">
         <div className="coin" style={{ '--turns': `${turns}deg` } as CSSProperties}>
           <div className="face" style={{ background: a.color, color: onColor(a.color) }}>
@@ -329,8 +416,8 @@ function TopicOverlay({ state }: { state: PublicState }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [f.id]);
   return (
-    <div className="overlay">
-      <h2>{t.screen.topicDraw}</h2>
+    <div className="overlay slide" style={{ '--slide': deepen(state.settings.accentColor) } as CSSProperties}>
+      <div className="kicker big">{t.screen.topicDraw}</div>
       <div key={landed ? 'l' : 's'} className={`topic-slot ${landed ? 'landed' : 'spinning'}`}>
         {shown}
       </div>

@@ -7,7 +7,7 @@ import { lsGet, lsSet, useNow, usePoll, useWakeLock } from '@/lib/client';
 import { formatClock } from '@/lib/util';
 import { formatScore } from '@/lib/scoring';
 import { t } from '@/lib/strings';
-import { formatTime, onColor, ownerLabel, teamOf, timerInfo, Toast } from '../shared';
+import { deepen, formatTime, onColor, ownerLabel, teamOf, timerInfo, Toast } from '../shared';
 
 interface JudgeResp {
   rev?: number;
@@ -404,7 +404,7 @@ function MatchScoring({
                 role="tab"
                 aria-selected={tm.id === team.id}
                 className={`j-tab${tm.id === team.id ? ' on' : ''}`}
-                style={{ '--team': tm.color } as CSSProperties}
+                style={{ '--team': tm.color, '--team-deep': deepen(tm.color) } as CSSProperties}
                 onClick={() => switchTab(tm.id)}
               >
                 <span className="tname">{tm.name}</span>
@@ -425,29 +425,45 @@ function MatchScoring({
 
         {live.phase === 'setup' && <div className="banner info">{t.judge.setupBody}</div>}
 
-        <section style={{ '--team': team.color, '--on-team': onColor(team.color) } as CSSProperties}>
-          {params.map((p) => {
-            const v = draft[team.id]?.[p.id];
-            return (
-              <div key={p.id} className="j-param">
-                <div className="pname">
-                  <span>{p.name}</span>
-                  <span className={`pval num${v !== undefined ? ' set' : ''}`}>{v ?? '–'}</span>
+        <section
+          key={team.id}
+          className="j-card"
+          style={{ '--team': team.color, '--team-deep': deepen(team.color), '--on-team': onColor(team.color) } as CSSProperties}
+        >
+          <div className="j-card-head">
+            <div className="grow">
+              <div className="kicker">{t.judge.scoringFor}</div>
+              <div className="who">{team.name}</div>
+            </div>
+            <span className="side">{team.id === forId ? settings.forLabel : settings.againstLabel}</span>
+          </div>
+          <div className="j-card-body">
+            {params.map((p) => {
+              const v = draft[team.id]?.[p.id];
+              return (
+                <div key={p.id} className="j-param">
+                  <div className="pname">
+                    <span>{p.name}</span>
+                    <span className={`pval num${v !== undefined ? ' set' : ''}`}>{v ?? '–'}</span>
+                  </div>
+                  <ScoreInput min={settings.scoreMin} max={settings.scoreMax} value={v} disabled={!editable} onChange={(x) => setScore(team.id, p.id, x)} />
                 </div>
-                <ScoreInput min={settings.scoreMin} max={settings.scoreMax} value={v} disabled={!editable} onChange={(x) => setScore(team.id, p.id, x)} />
-              </div>
-            );
-          })}
+              );
+            })}
+            <div className="j-team-total">
+              <span>
+                {t.judge.total} · {team.name}
+              </span>
+              <b className="num">{formatScore(teamTotal(draft, team.id, params))}</b>
+            </div>
+          </div>
         </section>
-
-        <div className="j-team-total">
-          <span>
-            {t.judge.total} · {team.name}
-          </span>
-          <b className="num">{formatScore(teamTotal(draft, team.id, params))}</b>
-        </div>
         {editable && teamDone && !otherDone && (
-          <button className="block lg" onClick={() => switchTab(other.id)}>
+          <button
+            className="block lg j-next"
+            style={{ '--team-deep': deepen(other.color), '--team': other.color } as CSSProperties}
+            onClick={() => switchTab(other.id)}
+          >
             {t.judge.continueTo(other.name)}
           </button>
         )}

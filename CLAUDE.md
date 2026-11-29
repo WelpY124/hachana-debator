@@ -45,9 +45,16 @@ Before committing, always run `npm run typecheck && npm test && npm run build`.
 - **Settings migrations.** `migrateState()` in `src/lib/store.ts` spreads `defaultSettings()` under the stored settings. A new setting therefore only needs a field in `Settings` plus a default in `src/lib/defaults.ts`, and old saved or imported events keep working.
 
 ## UI conventions
-- **Design language: flat, dark, minimal.**
-  - No gradients, glows, emoji or confetti; the user explicitly rejected the "AI-generated" look.
-  - Use one accent colour (`--accent`, from settings; `--on-accent` comes from `onColor()`), neutral surfaces (`--surface`, `--surface-2`, `--border`), and team colours only as small markers (bars, swatches, a selected number).
+- **Design language.**
+  - **Admin and judge pages:** calm, flat and dark. Use one accent colour (`--accent`, from settings; `--on-accent` comes from `onColor()`) and neutral surfaces (`--surface`, `--surface-2`, `--border`). Team colours appear as chips, swatches and selected states.
+  - **The judge page uses team colours boldly** so it's always obvious which team is being scored: the active tab and the score card are filled or bordered in that team's colour.
+  - **The audience screen is "bold colour slides".** Each scene is a full-bleed coloured slide with big Rubik type, slide-push transitions (`SlideStage`), and slowly drifting flat circle decorations.
+    - Debate slide: tinted in the speaking team's colour.
+    - Winner slide: the winner's colour.
+    - Holding slide: the accent colour.
+    - Before a debate starts: a split "team vs team" slide.
+    - Background colours go through `deepen()` (in `shared.tsx`) so white text stays readable.
+  - **Don't use:** gradients, glows, emoji, confetti, or the Heebo font. The user rejected all of these. The font is **Rubik**.
   - Tokens live at the top of `globals.css`. Hover styles sit inside `@media (hover: hover)` so they don't stick on touch screens.
 - **The admin "Run event" tab is a guided flow** (`src/components/admin/RunPanel.tsx`): Choose debate → Prepare → Live → Scoring → Result.
   - The step is *derived* from state by `stepOf()`, never stored.
@@ -55,12 +62,12 @@ Before committing, always run `npm run typecheck && npm test && npm run build`.
   - The side column shows the projector preview with a manual scene override, judge status, and a read-only mini bracket.
   - Keep new run-time controls inside the step where they're relevant. Don't add another always-visible panel.
   - The Undo button in the header always names what it reverts (Ctrl/Cmd+Z works outside inputs).
-- **The projector follows the flow:** startDebate → debate scene, revealWinner → winner, advanceBracket → bracket. Manual override stays available.
+- **The projector follows the flow:** selectMatch → debate scene (the "team vs team" slide until it starts), startDebate → live debate, revealWinner → winner, advanceBracket → bracket. Manual override stays available.
 - **Judge page** (`src/components/judge/JudgeApp.tsx`) is mobile-first and the most important page to keep simple.
   - A slim sticky status bar, then one team at a time via tabs, then big number buttons.
   - "Review & send" opens a bottom sheet with a summary before anything is sent.
   - The screen is kept awake during a debate (`useWakeLock`).
-- **Audience debate scene:** the stage name is the headline, then the speaking team, then a medium clock; a slim stage-progress line sits at the bottom.
+- **Audience debate slide:** the stage name is the headline, then the speaking team, then a medium clock card. The card turns yellow for a warning and red at time-up. Team pills and a slim stage-progress line sit at the bottom.
 - **The UI is Hebrew and right-to-left** (`<html dir="rtl" lang="he">`).
   - **All user-facing text goes in `src/lib/strings.ts`** (the `t` object). Don't hard-code strings in components; this keeps the door open for an English version.
   - In RTL, flex/grid order runs right to left. The bracket's first round is on the right; `BracketView` flips its x-coordinates using `t.dir`.

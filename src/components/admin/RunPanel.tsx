@@ -48,6 +48,15 @@ export default function RunPanel() {
   );
 }
 
+function TeamChip({ color, name, small }: { color?: string; name?: string; small?: boolean }) {
+  return (
+    <span className={`team-chip${small ? ' small' : ''}`} style={{ '--team': color ?? '#888' } as CSSProperties}>
+      <i />
+      {name}
+    </span>
+  );
+}
+
 // ---------------------------------------------------------------- Match flow
 function MatchFlow({ match, onChangeMatch }: { match: MatchView; onChangeMatch: () => void }) {
   const { snap, bracket } = useAdmin();
@@ -64,9 +73,9 @@ function MatchFlow({ match, onChangeMatch }: { match: MatchView; onChangeMatch: 
         <div className="grow">
           <div className="round">{matchLabel(state, bracket, match)}</div>
           <div className="teams">
-            <Swatch color={forTeam?.color} /> {forTeam?.name}
+            <TeamChip color={forTeam?.color} name={forTeam?.name} />
             <span className="vs">{t.common.vs}</span>
-            <Swatch color={againstTeam?.color} /> {againstTeam?.name}
+            <TeamChip color={againstTeam?.color} name={againstTeam?.name} />
           </div>
         </div>
         <button className="small ghost" onClick={onChangeMatch}>
@@ -565,7 +574,7 @@ function PickStep({ onCancel }: { onCancel?: () => void }) {
         </span>
         <div className="grow">
           <div className="mi-teams">
-            <Swatch color={a?.color} /> {a?.name} <span className="faint">{t.common.vs}</span> <Swatch color={b?.color} /> {b?.name}
+            <TeamChip color={a?.color} name={a?.name} small /> <span className="faint">{t.common.vs}</span> <TeamChip color={b?.color} name={b?.name} small />
             {m.status === 'decided' && <span className="small muted">· {teamOf(state, m.winnerId)?.name} ✓</span>}
           </div>
           {topic && <div className="small muted">{topic}</div>}
