@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { EventState, Scene } from '@/lib/types';
-import { matchLabel, nextPlayableMatch, sidesOf, type MatchView } from '@/lib/bracket';
+import { isTopicHidden, matchLabel, nextPlayableMatch, plannedOrder, sidesOf, type MatchView } from '@/lib/bracket';
 import { ballotTeamTotal, formatScore, summarize } from '@/lib/scoring';
 import { useBuzzer, useNow } from '@/lib/client';
 import { formatClock } from '@/lib/util';
@@ -78,8 +78,8 @@ function MatchFlow({ match, onChangeMatch }: { match: MatchView; onChangeMatch: 
             <TeamChip color={againstTeam?.color} name={againstTeam?.name} />
           </div>
         </div>
-        <button className="small ghost" onClick={onChangeMatch}>
-          {t.admin.changeDebate}
+        <button className="small" onClick={onChangeMatch}>
+          {t.admin.otherDebate}
         </button>
       </div>
 
@@ -95,7 +95,7 @@ function MatchFlow({ match, onChangeMatch }: { match: MatchView; onChangeMatch: 
       {step === 'prepare' && <PrepareStep match={match} />}
       {step === 'live' && <LiveStep match={match} />}
       {step === 'scoring' && <ScoringStep match={match} />}
-      {step === 'result' && <ResultStep match={match} />}
+      {step === 'result' && <ResultStep match={match} onChangeMatch={onChangeMatch} />}
     </div>
   );
 }
@@ -123,27 +123,59 @@ function PrepareStep({ match }: { match: MatchView }) {
   const forTeam = teamOf(state, forId);
   const againstTeam = teamOf(state, againstId);
   const poolEmpty = state.topicPool.length === 0;
+  const secret = !!meta?.secret;
+  const hidden = isTopicHidden(meta);
 
   return (
     <div className="step">
       <section className="stack tight">
         <label className="field">
           {t.admin.topic}
-          <div className="row nowrap">
-            <input
-              className="grow"
-              value={topic}
-              placeholder={t.admin.topicPlaceholder}
-              onChange={(e) => setTopic(e.target.value)}
-              onBlur={saveTopic}
-              onKeyDown={(e) => e.key === 'Enter' && saveTopic()}
-            />
-            <button disabled={poolEmpty} onClick={() => act({ type: 'drawTopic', matchId: match.id })}>
-              {t.admin.drawTopic}
-            </button>
-          </div>
+          <textarea
+            rows={2}
+            value={topic}
+            placeholder={t.admin.topicPlaceholder}
+            onChange={(e) => setTopic(e.target.value)}
+            onBlur={saveTopic}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                (e.target as HTMLTextAreaElement).blur();
+              }
+            }}
+          />
         </label>
-        <div className="hint">{poolEmpty ? t.admin.poolEmpty : t.admin.drawTopicHint}</div>
+        <div className="row">
+          <button className="small" disabled={poolEmpty} onClick={() => act({ type: 'drawTopic', matchId: match.id })}>
+            {t.admin.drawTopic}
+          </button>
+          <span className="hint">{poolEmpty ? t.admin.poolEmpty : t.admin.drawTopicHint}</span>
+        </div>
+        <div className={`secret-box${secret ? ' on' : ''}`}>
+          <label className="check">
+            <input type="checkbox" checked={secret} onChange={(e) => act({ type: 'setTopicSecret', matchId: match.id, secret: e.target.checked })} />
+            <span>
+              <b>{t.admin.secretTopic}</b>
+              <span className="hint" style={{ display: 'block' }}>
+                {t.admin.secretHint}
+              </span>
+            </span>
+          </label>
+          {secret &&
+            (hidden ? (
+              <button
+                className="primary"
+                disabled={!topic.trim()}
+                onClick={async () => {
+                  if (await saveTopic()) void act({ type: 'revealTopic', matchId: match.id });
+                }}
+              >
+                {t.admin.revealTopic}
+              </button>
+            ) : (
+              <span className="pill ok">{t.admin.revealedTopic}</span>
+            ))}
+        </div>
       </section>
 
       <section className="stack tight">
@@ -192,8 +224,9 @@ function PrepareStep({ match }: { match: MatchView }) {
           {t.admin.startHint}
         </div>
         <button
-          className="primary lg"
+          className={`lg${hidden ? '' : ' primary'}`}
           onClick={async () => {
+            if (hidden && !confirm(t.admin.confirmStartSecret)) return;
             if (await saveTopic()) void act({ type: 'startDebate' });
           }}
         >
@@ -254,8 +287,9 @@ function LiveStep({ match }: { match: MatchView }) {
         </button>
       </div>
 
-      <div className="row">
+      <div className="adjust-row">
         <span className="muted small">{t.admin.adjust}</span>
+        <div className="adjust">
         {[-60, -15, 15, 60].map((d) => (
           <button key={d} className="small num" onClick={() => act({ type: 'timerAdjust', deltaMs: d * 1000 })}>
             <span className="ltr">
@@ -265,6 +299,7 @@ function LiveStep({ match }: { match: MatchView }) {
             {Math.abs(d) >= 60 ? t.common.minutes : t.common.seconds}
           </button>
         ))}
+        </div>
         <span className="spacer" />
         <button className="small ghost" disabled={live.stageIndex === 0} onClick={() => act({ type: 'stagePrev' })}>
           → {t.admin.prevStage}
@@ -475,14 +510,14 @@ function ScoringStep({ match }: { match: MatchView }) {
 }
 
 // ---------------------------------------------------------------- 4. Result
-function ResultStep({ match }: { match: MatchView }) {
+function ResultStep({ match, onChangeMatch }: { match: MatchView; onChangeMatch: () => void }) {
   const { snap, bracket, act } = useAdmin();
   const { state } = snap;
   const result = state.results[match.id];
   const winner = teamOf(state, result?.winnerId);
   const revealed = state.live.revealMatchId === match.id;
   const advanced = state.live.bracketAnim?.matchId === match.id;
-  const next = nextPlayableMatch(bracket);
+  const next = nextPlayableMatch(bracket, state.settings.matchOrder);
   const totals = result?.totals
     ? Object.entries(result.totals)
         .map(([id, v]) => `${teamOf(state, id)?.name}: ${formatScore(v)}`)
@@ -518,9 +553,14 @@ function ResultStep({ match }: { match: MatchView }) {
         <div className="ra">
           <span className="n">3</span>
           {next ? (
-            <button className={firstOpen === -1 ? 'primary lg' : ''} onClick={() => act({ type: 'selectMatch', matchId: next.id })}>
-              {t.admin.nextDebate}: {teamOf(state, next.teamA)?.name} {t.common.vs} {teamOf(state, next.teamB)?.name} ←
-            </button>
+            <div className="row">
+              <button className={firstOpen === -1 ? 'primary lg' : ''} onClick={() => act({ type: 'selectMatch', matchId: next.id })}>
+                {t.admin.nextDebate}: {teamOf(state, next.teamA)?.name} {t.common.vs} {teamOf(state, next.teamB)?.name} ←
+              </button>
+              <button className="link small" onClick={onChangeMatch}>
+                {t.admin.otherDebate}
+              </button>
+            </div>
           ) : (
             <span className="muted">{bracket.championId ? t.admin.tournamentDone : t.admin.pickNone}</span>
           )}
@@ -542,10 +582,11 @@ function PickStep({ onCancel }: { onCancel?: () => void }) {
   const { snap, bracket, act } = useAdmin();
   const { state } = snap;
   const live = state.live;
-  const ready = bracket.order.filter((m) => m.status === 'ready');
-  const done = bracket.order.filter((m) => m.status === 'decided');
-  const waiting = bracket.order.filter((m) => m.status === 'waiting');
-  const next = nextPlayableMatch(bracket);
+  const ordered = plannedOrder(bracket, state.settings.matchOrder);
+  const ready = ordered.filter((m) => m.status === 'ready');
+  const done = ordered.filter((m) => m.status === 'decided');
+  const waiting = ordered.filter((m) => m.status === 'waiting');
+  const next = nextPlayableMatch(bracket, state.settings.matchOrder);
   const [showDone, setShowDone] = useState(false);
   const champion = teamOf(state, bracket.championId);
   const final = bracket.rounds[bracket.roundCount - 1][0];
@@ -577,7 +618,11 @@ function PickStep({ onCancel }: { onCancel?: () => void }) {
             <TeamChip color={a?.color} name={a?.name} small /> <span className="faint">{t.common.vs}</span> <TeamChip color={b?.color} name={b?.name} small />
             {m.status === 'decided' && <span className="small muted">· {teamOf(state, m.winnerId)?.name} ✓</span>}
           </div>
-          {topic && <div className="small muted">{topic}</div>}
+          {topic && (
+            <div className="small muted topic-line">
+              {state.matchMeta[m.id]?.secret && <span className="pill">{t.admin.secretTopic}</span>} {topic}
+            </div>
+          )}
         </div>
         <button className={primary ? 'primary' : ''} onClick={() => select(m.id)}>
           {t.admin.pick}
@@ -612,7 +657,10 @@ function PickStep({ onCancel }: { onCancel?: () => void }) {
       ) : ready.length === 0 ? (
         <p className="muted">{t.admin.pickNone}</p>
       ) : (
-        <div className="match-list">{ready.map((m) => item(m, m.id === next?.id))}</div>
+        <>
+          <div className="match-list">{ready.map((m) => item(m, m.id === next?.id))}</div>
+          {ready.length > 1 && <p className="hint">{t.admin.orderHint}</p>}
+        </>
       )}
 
       {waiting.length > 0 && (

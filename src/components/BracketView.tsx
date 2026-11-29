@@ -127,7 +127,8 @@ export default function BracketView({
   };
 
   const renderMatch = (m: MatchView, c: number) => {
-    const topic = state.matchMeta[m.id]?.topic;
+    const meta = state.matchMeta[m.id];
+    const topic = meta?.topic;
     const cls = ['bm'];
     if (onSelect) cls.push('clickable');
     if (liveMatchId === m.id) cls.push('live');
@@ -143,7 +144,13 @@ export default function BracketView({
         {m.kind === 'third' && <div className="btitle">{roundName(state, bracket, m)}</div>}
         {renderRow(m, m.teamA, 'A')}
         {renderRow(m, m.teamB, 'B')}
-        {showTopics && topic ? <div className="btopic">{topic}</div> : null}
+        {showTopics && meta?.secret && !meta.revealed ? (
+          <div className="btopic secret">{t.screen.secretTopic}</div>
+        ) : showTopics && topic ? (
+          <div className="btopic" title={topic}>
+            {topic}
+          </div>
+        ) : null}
       </div>
     );
   };

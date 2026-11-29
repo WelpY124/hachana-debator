@@ -40,6 +40,7 @@ export function defaultSettings(): Settings {
     buzzerScreen: true,
     buzzerAdmin: false,
     autoStartNextStage: false,
+    matchOrder: [],
   };
 }
 

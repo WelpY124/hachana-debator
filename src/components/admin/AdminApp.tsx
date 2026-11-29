@@ -154,6 +154,12 @@ export default function AdminApp() {
             <JudgeLinkBox />
           </Modal>
         )}
+        {snap.undo && (
+          <button className="undo-fab" onClick={undo} title={t.undo.title(snap.undo.label)}>
+            <span aria-hidden>↶</span>
+            <span className="lbl">{t.undo.title(snap.undo.label)}</span>
+          </button>
+        )}
         {toast && <Toast key={toast.id} msg={toast.msg} bad={toast.bad} onDone={() => setToast(null)} />}
       </div>
     </Ctx.Provider>

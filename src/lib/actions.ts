@@ -17,6 +17,8 @@ export type AdminAction =
   | { type: 'setAllMeta'; meta: Record<string, Partial<MatchMeta>> }
   | { type: 'drawTopic'; matchId: string }
   | { type: 'coinFlip'; matchId: string }
+  | { type: 'setTopicSecret'; matchId: string; secret: boolean }
+  | { type: 'revealTopic'; matchId: string }
   | { type: 'selectMatch'; matchId: string | null }
   | { type: 'startDebate' }
   | { type: 'endDebate' }
@@ -77,6 +79,7 @@ function sanitizeSettingsPatch(patch: Partial<Settings>, current: Settings): Set
   s.warningSec = Math.max(0, Math.round(Number(s.warningSec) || 0));
   if (!['total', 'average', 'majority'].includes(s.winnerRule)) s.winnerRule = 'total';
   s.roundNames = Array.isArray(s.roundNames) ? s.roundNames.map((x) => String(x ?? '')) : [];
+  s.matchOrder = Array.isArray(s.matchOrder) ? [...new Set(s.matchOrder.map(String))] : [];
   return s;
 }
 
@@ -138,7 +141,9 @@ export function applyAction(prev: EventState, action: AdminAction, now: number):
     case 'setAllMeta':
       for (const [id, meta] of Object.entries(action.meta)) {
         const cur = state.matchMeta[id] ?? { topic: '', forTeamId: null };
-        state.matchMeta[id] = { ...cur, ...meta };
+        const next = { ...cur, ...meta };
+        if (meta.secret !== undefined && !!meta.secret !== !!cur.secret) next.revealed = false;
+        state.matchMeta[id] = next;
       }
       break;
     case 'drawTopic': {
@@ -148,8 +153,21 @@ export function applyAction(prev: EventState, action: AdminAction, now: number):
       if (pool.length === 0) pool = state.topicPool;
       const topic = pool[randomInt(pool.length)];
       const cur = state.matchMeta[action.matchId] ?? { topic: '', forTeamId: null };
-      state.matchMeta[action.matchId] = { ...cur, topic };
+      // A drawn topic is shown on the projector right away, so it counts as revealed.
+      state.matchMeta[action.matchId] = { ...cur, topic, revealed: cur.secret ? true : cur.revealed };
       live.flash = { id: newId(), type: 'topic', at: now, matchId: action.matchId, topic };
+      break;
+    }
+    case 'setTopicSecret': {
+      const cur = state.matchMeta[action.matchId] ?? { topic: '', forTeamId: null };
+      state.matchMeta[action.matchId] = { ...cur, secret: action.secret, revealed: false };
+      break;
+    }
+    case 'revealTopic': {
+      const cur = state.matchMeta[action.matchId];
+      if (!cur?.topic?.trim()) throw new ActionError('אין נושא לחשוף');
+      state.matchMeta[action.matchId] = { ...cur, revealed: true };
+      live.flash = { id: newId(), type: 'reveal', at: now, matchId: action.matchId, topic: cur.topic };
       break;
     }
     case 'coinFlip': {
@@ -272,6 +290,7 @@ export function applyAction(prev: EventState, action: AdminAction, now: number):
       effects.clearBallots = 'all';
       break;
     case 'newEvent':
+      for (const m of Object.values(state.matchMeta)) if (m.secret) m.revealed = false;
       state.results = {};
       state.live = defaultLive(state.settings.stages[0]?.durationSec ?? 0);
       state.judgeToken = newJudgeToken();

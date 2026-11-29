@@ -47,12 +47,17 @@ export interface Settings {
   buzzerScreen: boolean;
   buzzerAdmin: boolean;
   autoStartNextStage: boolean;
+  /** Planned play order (match ids). Unlisted matches follow in natural order. */
+  matchOrder: string[];
 }
 
 export interface MatchMeta {
   topic: string;
   /** Which of the two teams argues FOR the topic. null = first team (A). */
   forTeamId: string | null;
+  /** Secret topics are hidden from the projector and judges until revealed. */
+  secret?: boolean;
+  revealed?: boolean;
 }
 
 export interface MatchResult {
@@ -75,7 +80,7 @@ export interface TimerState {
 
 export interface Flash {
   id: string;
-  type: 'coin' | 'topic' | 'draw';
+  type: 'coin' | 'topic' | 'draw' | 'reveal';
   at: number;
   matchId?: string;
   teamId?: string;
