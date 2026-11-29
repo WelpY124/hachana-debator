@@ -12,7 +12,7 @@ export function defaultSettings(): Settings {
     eventName: 'טורניר הדיבייט',
     subtitle: '',
     logoUrl: '',
-    accentColor: '#f5b301',
+    accentColor: '#4c8dff',
     forLabel: 'בעד',
     againstLabel: 'נגד',
     parameters: [

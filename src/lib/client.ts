@@ -189,3 +189,31 @@ export function lsSet(key: string, value: unknown) {
     /* ignore */
   }
 }
+
+/** Keep the phone screen awake while `active` (judges during a debate). */
+export function useWakeLock(active: boolean) {
+  useEffect(() => {
+    if (!active || typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+    let lock: { release: () => Promise<void> } | null = null;
+    let cancelled = false;
+    const request = async () => {
+      try {
+        const l = await (navigator as unknown as { wakeLock: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock.request('screen');
+        if (cancelled) void l.release();
+        else lock = l;
+      } catch {
+        /* not allowed (e.g. low battery) – ignore */
+      }
+    };
+    void request();
+    const onVis = () => {
+      if (!document.hidden) void request();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVis);
+      void lock?.release();
+    };
+  }, [active]);
+}

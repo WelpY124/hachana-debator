@@ -20,6 +20,7 @@ export type AdminAction =
   | { type: 'selectMatch'; matchId: string | null }
   | { type: 'startDebate' }
   | { type: 'endDebate' }
+  | { type: 'resumeDebate' }
   | { type: 'timerStart' }
   | { type: 'timerPause' }
   | { type: 'timerAdjust'; deltaMs: number }
@@ -39,7 +40,13 @@ export type AdminAction =
   | { type: 'newEvent' }
   | { type: 'removeJudge'; judgeId: string }
   | { type: 'renameJudge'; judgeId: string; name: string }
-  | { type: 'deleteBallot'; matchId: string; judgeId: string };
+  | { type: 'deleteBallot'; matchId: string; judgeId: string }
+  | { type: 'undo' };
+
+/** Actions that are too small to be worth an undo step (they're trivially reversed by hand). */
+export const NO_HISTORY = new Set<AdminAction['type']>(['timerStart', 'timerPause', 'timerAdjust', 'clearFlash', 'undo']);
+/** Actions that wipe data the undo history can't restore (ballots/judges): history is cleared. */
+export const CLEARS_HISTORY = new Set<AdminAction['type']>(['resetResults', 'newEvent']);
 
 export interface Effects {
   clearBallots?: 'all' | string[];
@@ -175,6 +182,12 @@ export function applyAction(prev: EventState, action: AdminAction, now: number):
       requireMatch();
       live.phase = 'ended';
       live.timer = pauseTimer(live.timer, now);
+      break;
+    case 'resumeDebate':
+      requireMatch();
+      if (state.results[live.matchId!]) throw new ActionError('לדיון כבר נקבעה מנצחת');
+      live.phase = 'running';
+      live.scene = 'debate';
       break;
     case 'timerStart':
       live.timer = startTimer(live.timer, now);

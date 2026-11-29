@@ -38,9 +38,29 @@ Before committing, always run `npm run typecheck && npm test && npm run build`.
 - **The timer is not ticked by the server.** `live.timer = {running, startedAt, remainingMs}`; each client computes remaining time from the server clock (`timerRemaining` in `src/lib/timer.ts`). The buzzer is client-side: `useBuzzer` detects the moment the timer crosses zero.
 - **One-shot animations** (coin flip, topic draw, random draw) are signalled through `live.flash`, and the bracket advance through `live.bracketAnim`. Both carry timestamps, and clients play them only within a short window. Actions that change scene or phase clear `flash` so overlays don't linger.
 - **Judge link secrecy.** `state.judgeToken` must never reach the public or judge payloads; `toPublic()` in `src/lib/snapshot.ts` strips it. Every judge API call validates the token. `regenerateJudgeToken` and `newEvent` rotate it.
+- **Undo.** Every state-changing admin action pushes the *previous* `EventState` onto an undo history list (Redis list `:history` + `:historyLabels`, max 25; `history` array in the file store), labelled via `actionLabel()` in `src/lib/history.ts`.
+  - `{type:'undo'}` is handled in `src/app/api/admin/route.ts`: it pops and restores. It never replays `flash` or `bracketAnim`, and it keeps the current logo.
+  - `NO_HISTORY` (timer start/pause/±) is skipped. `CLEARS_HISTORY` (resetResults, newEvent) and import wipe the history.
+  - Undo restores `EventState` only. Judges and ballots are separate, so destructive ballot/judge operations are confirmed in the UI instead.
 - **Settings migrations.** `migrateState()` in `src/lib/store.ts` spreads `defaultSettings()` under the stored settings. A new setting therefore only needs a field in `Settings` plus a default in `src/lib/defaults.ts`, and old saved or imported events keep working.
 
 ## UI conventions
+- **Design language: flat, dark, minimal.**
+  - No gradients, glows, emoji or confetti; the user explicitly rejected the "AI-generated" look.
+  - Use one accent colour (`--accent`, from settings; `--on-accent` comes from `onColor()`), neutral surfaces (`--surface`, `--surface-2`, `--border`), and team colours only as small markers (bars, swatches, a selected number).
+  - Tokens live at the top of `globals.css`. Hover styles sit inside `@media (hover: hover)` so they don't stick on touch screens.
+- **The admin "Run event" tab is a guided flow** (`src/components/admin/RunPanel.tsx`): Choose debate → Prepare → Live → Scoring → Result.
+  - The step is *derived* from state by `stepOf()`, never stored.
+  - Each step shows only its own controls, with one primary button that leads to the next step.
+  - The side column shows the projector preview with a manual scene override, judge status, and a read-only mini bracket.
+  - Keep new run-time controls inside the step where they're relevant. Don't add another always-visible panel.
+  - The Undo button in the header always names what it reverts (Ctrl/Cmd+Z works outside inputs).
+- **The projector follows the flow:** startDebate → debate scene, revealWinner → winner, advanceBracket → bracket. Manual override stays available.
+- **Judge page** (`src/components/judge/JudgeApp.tsx`) is mobile-first and the most important page to keep simple.
+  - A slim sticky status bar, then one team at a time via tabs, then big number buttons.
+  - "Review & send" opens a bottom sheet with a summary before anything is sent.
+  - The screen is kept awake during a debate (`useWakeLock`).
+- **Audience debate scene:** the stage name is the headline, then the speaking team, then a medium clock; a slim stage-progress line sits at the bottom.
 - **The UI is Hebrew and right-to-left** (`<html dir="rtl" lang="he">`).
   - **All user-facing text goes in `src/lib/strings.ts`** (the `t` object). Don't hard-code strings in components; this keeps the door open for an English version.
   - In RTL, flex/grid order runs right to left. The bracket's first round is on the right; `BracketView` flips its x-coordinates using `t.dir`.
@@ -49,7 +69,7 @@ Before committing, always run `npm run typecheck && npm test && npm run build`.
   - `.screen`, `.screen-bracket` and `.admin-bracket` are the containers.
   - A bracket placed anywhere else needs a sized container parent, or it will render at viewport scale (huge).
 - **Admin settings sections** use the `useDraft()` + `SaveBar` pattern (`SettingsPanel.tsx`). The section keeps a local draft that only adopts server changes while it has no unsaved edits. Reuse it for new sections.
-- Components read admin data via `useAdmin()` → `{snap, bracket, act, notify, judgeUrl}`.
+- Components read admin data via `useAdmin()` → `{snap, bracket, act, apply, notify, judgeUrl, openJudges}`.
 
 ## Product decisions already made with the user (don't silently change)
 - **Scoring:**
@@ -77,6 +97,7 @@ Playwright and Chromium are pre-installed in the cloud environment (`require('pl
    ADMIN_PASSWORD=test123 DATA_DIR=/tmp/somedir npx next start -p 3100
    ```
 2. Drive `/admin` (log in, or POST actions to `/api/admin` with the cookie), open several judge contexts at 390×844, and open `/screen` at 1600×900. Take screenshots.
+   - Scope admin clicks to `.step button:has-text(...)`. The header Undo button's label repeats action names ("ביטול: סיום הדיון"), so an unscoped text selector can hit it.
 3. Stop the server with `pkill -f next-server`. `next start` runs as a process named `next-server`, so `pkill -f "next start"` won't match it.
 
 ## Known gaps / ideas not yet built

@@ -171,10 +171,19 @@ export default function BracketView({
       {showChampion && (
         <div
           className="champ"
-          style={{ left: `${leftOf(bracket.roundCount)}%`, width: `${boxW}%`, top: `${finalY}%`, ['--c' as string]: champ?.color ?? '#888' }}
+          style={{ left: `${leftOf(bracket.roundCount)}%`, width: `${boxW}%`, top: `${finalY}%`, ['--c' as string]: champ?.color ?? 'transparent' }}
         >
-          <div className="cup">🏆</div>
-          <div className="cname">{champ ? champ.name : ''}</div>
+          <div className="clabel">{t.screen.champ}</div>
+          <div className="cname">
+            {champ ? (
+              <>
+                <span className="sw" />
+                {champ.name}
+              </>
+            ) : (
+              <span className="faint">{t.common.tbd}</span>
+            )}
+          </div>
         </div>
       )}
     </div>
