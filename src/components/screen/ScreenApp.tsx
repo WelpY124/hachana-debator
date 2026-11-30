@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { PublicState, Scene, Team } from '@/lib/types';
 import { buildBracket, matchLabel, sidesOf, type Bracket, type MatchView } from '@/lib/bracket';
 import { audioReady, playTimeUp, soundSpec, unlockAudio, useBuzzer, useNow, usePoll, useSoundPreload } from '@/lib/client';
@@ -152,34 +152,122 @@ function TeamPill({ team, active, side, settings }: { team: Team | null; active?
 
 // ---------------------------------------------------------------- Holding
 function HoldingScene({ state, bracket }: { state: PublicState; bracket: Bracket }) {
+  const { settings } = state;
   const m = state.live.matchId ? bracket.byId[state.live.matchId] : null;
   const [forId, againstId] = m ? sidesOf(state, m) : [null, null];
   const a = teamOf(state, forId);
   const b = teamOf(state, againstId);
+  const champion = teamOf(state, bracket.championId);
+  const debates = bracket.order.filter((x) => x.status !== 'bye' && x.status !== 'empty').length;
+  const words = settings.eventName.split(/\s+/).filter(Boolean);
+  const len = settings.eventName.length;
+  const titleSize = len > 40 ? 3.4 : len > 26 ? 4.3 : 5.4;
+  const ticker = state.teams.length ? [...state.teams, ...state.teams] : [];
+
   return (
-    <Slide bg={deepen(state.settings.accentColor)} className="s-holding">
-      <div className="s-center">
-        {state.settings.logoUrl && (
-          <div className="logo-card">
-            <img src={state.settings.logoUrl} alt="" />
+    <Slide bg={deepen(settings.accentColor)} className="hz" deco={false}>
+      <div className="hz-bg" aria-hidden>
+        <svg className="hz-dots d1" viewBox="0 0 100 100">
+          <defs>
+            <pattern id="hzdots" width="10" height="10" patternUnits="userSpaceOnUse">
+              <circle cx="2" cy="2" r="1.3" fill="#fff" />
+            </pattern>
+          </defs>
+          <rect width="100" height="100" fill="url(#hzdots)" />
+        </svg>
+        <svg className="hz-dots d2" viewBox="0 0 100 100">
+          <rect width="100" height="100" fill="url(#hzdots)" />
+        </svg>
+        <i className="hz-blob b1" />
+        <i className="hz-blob b2" />
+      </div>
+
+      <div className="hz-main">
+        {settings.logoUrl && (
+          <div className="hz-logo">
+            <img src={settings.logoUrl} alt="" />
           </div>
         )}
-        <h1 className="s-title">{state.settings.eventName}</h1>
-        {state.settings.subtitle && <div className="s-sub">{state.settings.subtitle}</div>}
-        {m && a && b && !state.results[m.id] && (
-          <div className="s-next">
-            <div className="kicker">
-              {t.screen.nextUp} · {matchLabel(state, bracket, m)}
-            </div>
-            <div className="row nowrap" style={{ gap: '1.2em', justifyContent: 'center' }}>
-              <TeamPill team={a} />
-              <span className="vs">{t.common.vs}</span>
-              <TeamPill team={b} />
-            </div>
+        <div className="hz-kicker">{settings.subtitle || t.screen.welcome}</div>
+        <h1 className="hz-title" style={{ fontSize: `${titleSize}em` }}>
+          {words.map((w, i) => (
+            <Fragment key={i}>
+              <span style={{ animationDelay: `${0.25 + i * 0.12}s` }}>{w}</span>
+              {i < words.length - 1 ? ' ' : ''}
+            </Fragment>
+          ))}
+        </h1>
+        <div className="hz-bar" />
+        <div className="hz-stats">
+          <span>{t.screen.statTeams(state.teams.length)}</span>
+          <span>{t.screen.statDebates(debates)}</span>
+          <span>{t.screen.statRounds(bracket.roundCount)}</span>
+        </div>
+        {champion ? (
+          <div className="hz-next">
+            <div className="kicker">{t.screen.championIs}</div>
+            <TeamPill team={champion} active />
           </div>
+        ) : (
+          m &&
+          a &&
+          b &&
+          !state.results[m.id] && (
+            <div className="hz-next">
+              <div className="kicker">
+                {t.screen.nextUp} · {matchLabel(state, bracket, m)}
+              </div>
+              <div className="row nowrap" style={{ gap: '1em' }}>
+                <TeamPill team={a} />
+                <span className="vs">{t.common.vs}</span>
+                <TeamPill team={b} />
+              </div>
+            </div>
+          )
         )}
       </div>
+
+      <div className="hz-visual" aria-hidden>
+        <svg className="hz-rings" viewBox="0 0 200 200">
+          <circle cx="100" cy="100" r="96" />
+          <circle cx="100" cy="100" r="74" className="dash" />
+          <circle cx="100" cy="100" r="52" />
+        </svg>
+        <div className="hz-bubble for">
+          <Bubble label={settings.forLabel} solid />
+        </div>
+        <div className="hz-bubble against">
+          <Bubble label={settings.againstLabel} />
+        </div>
+      </div>
+
+      {ticker.length > 0 && (
+        <div className="hz-ticker" aria-hidden>
+          <div className="track" style={{ animationDuration: `${Math.max(20, state.teams.length * 5)}s` }}>
+            {ticker.map((tm, i) => (
+              <span key={i} className="tk" style={{ '--team': tm.color } as CSSProperties}>
+                <i />
+                {tm.name}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
     </Slide>
+  );
+}
+
+/** Flat speech bubble with a label (the debate motif on the opening slide). */
+function Bubble({ label, solid }: { label: string; solid?: boolean }) {
+  return (
+    <svg viewBox="0 0 220 160" className={solid ? 'solid' : 'outline'}>
+      <path
+        transform={solid ? undefined : 'translate(220 0) scale(-1 1)'}
+        d="M30 8 H190 a22 22 0 0 1 22 22 V100 a22 22 0 0 1 -22 22 H92 L58 152 L64 122 H30 a22 22 0 0 1 -22 -22 V30 a22 22 0 0 1 22 -22 Z" />
+      <text x="110" y="68" textAnchor="middle" dominantBaseline="middle">
+        {label}
+      </text>
+    </svg>
   );
 }
 

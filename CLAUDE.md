@@ -67,7 +67,11 @@ Before committing, always run `npm run typecheck && npm test && npm run build`.
   - **The audience screen is "bold colour slides".** Each scene is a full-bleed coloured slide with big Rubik type, slide-push transitions (`SlideStage`), and slowly drifting flat circle decorations.
     - Debate slide: tinted in the speaking team's colour.
     - Winner slide: the winner's colour.
-    - Holding slide: the accent colour.
+    - Opening (holding) slide: the accent colour, laid out like a title slide (`.hz-*` in `globals.css`).
+      - The event name builds in word by word, with a growing accent bar and stat chips (teams, debates, rounds).
+      - Two "For / Against" speech bubbles float over slowly turning rings, with dot-grid textures behind.
+      - A team-name ticker runs along the bottom.
+      - It shows "next up", or the champion once the tournament is over.
     - Before a debate starts: a split "team vs team" slide.
     - Background colours go through `deepen()` (in `shared.tsx`) so white text stays readable.
   - **Don't use:** gradients, glows, emoji, confetti, or the Heebo font. The user rejected all of these. The font is **Rubik**.

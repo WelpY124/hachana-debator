@@ -1,6 +1,6 @@
 'use client';
 
-import type { CSSProperties } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties } from 'react';
 import type { PublicState } from '@/lib/types';
 import { roundName, type Bracket, type MatchView } from '@/lib/bracket';
 import { t } from '@/lib/strings';
@@ -56,10 +56,57 @@ export default function BracketView({
   const drawAt = animate && state.live.flash?.type === 'draw' && now - state.live.flash.at < DRAW_WINDOW ? state.live.flash.at : null;
   const animSrc = anim ? bracket.byId[anim.matchId] : null;
 
+  // Starting size; the effect below shrinks it until no boxes overlap (topics can wrap to 2 lines).
   const factor = showTopics ? 6.6 : 4.6;
-  const style: CSSProperties = {
-    fontSize: `min(${(100 / (Math.max(firstCount, 2) * factor)).toFixed(3)}cqh, ${(100 / (cols * 9.5)).toFixed(3)}cqw)`,
-  };
+  const baseFont = `min(${(100 / (Math.max(firstCount, 2) * factor)).toFixed(3)}cqh, ${(100 / (cols * 9.5)).toFixed(3)}cqw)`;
+  const style: CSSProperties = { fontSize: baseFont };
+  const rootRef = useRef<HTMLDivElement>(null);
+  const fitKey = JSON.stringify([
+    baseFont,
+    showTopics,
+    bracket.order.map((m) => [m.teamA, m.teamB, state.matchMeta[m.id]?.topic ?? '', !!state.matchMeta[m.id]?.secret]),
+    state.teams.map((x) => x.name),
+  ]);
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.fontSize = baseFont;
+      for (let i = 0; i < 10; i++) {
+        const H = el.clientHeight;
+        if (!H) return;
+        const boxes = Array.from(el.querySelectorAll<HTMLElement>('.bm[data-col]'));
+        const byCol = new Map<string, { y: number; h: number }[]>();
+        for (const b of boxes) {
+          const list = byCol.get(b.dataset.col!) ?? [];
+          list.push({ y: (Number(b.dataset.y) / 100) * H, h: b.offsetHeight });
+          byCol.set(b.dataset.col!, list);
+        }
+        let worst = 0;
+        const topLimit = (top0 / 100) * H * 0.6; // keep clear of the round labels
+        for (const list of byCol.values()) {
+          list.sort((a, b) => a.y - b.y);
+          list.forEach((b, k) => {
+            if (k === 0) worst = Math.max(worst, b.h / 2 / Math.max(1, b.y - topLimit));
+            if (k === list.length - 1) worst = Math.max(worst, b.h / 2 / Math.max(1, H - b.y));
+            if (k > 0) {
+              const prev = list[k - 1];
+              worst = Math.max(worst, (prev.h / 2 + b.h / 2) / Math.max(1, (b.y - prev.y) * 0.94));
+            }
+          });
+        }
+        if (worst <= 1) return;
+        const px = parseFloat(getComputedStyle(el).fontSize);
+        el.style.fontSize = `${(px / Math.min(worst, 1.6)) * 0.97}px`;
+      }
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    void document.fonts?.ready.then(fit);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitKey]);
 
   // Connector paths
   const paths: { d: string; color?: string; animKey?: string }[] = [];
@@ -137,6 +184,8 @@ export default function BracketView({
       <div
         key={m.id}
         className={cls.join(' ')}
+        data-col={c}
+        data-y={yOf(m)}
         style={{ left: `${leftOf(c)}%`, top: `${yOf(m)}%`, width: `${boxW}%` }}
         onClick={onSelect ? () => onSelect(m.id) : undefined}
         title={roundName(state, bracket, m)}
@@ -156,7 +205,7 @@ export default function BracketView({
   };
 
   return (
-    <div className={`bracket ${className}`} style={style}>
+    <div ref={rootRef} className={`bracket ${className}`} style={style}>
       <svg className="lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
         {paths.map((p, i) => (
           <path
